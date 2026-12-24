@@ -1077,15 +1077,6 @@ namespace DuiLib {
 
 	void CPaintManagerUI::SetFocus(CControlUI* pControl)
 	{
-		//设计器模式，设置控件的焦点，不要设置窗口焦点
-		if(!UIDESIGNMODE)
-		{
-			// Paint manager window has focus?
-			UIWND hFocusWnd = GetWndFocus();
-			if( hFocusWnd != m_hWndPaint && pControl != m_pFocus ) 
-				SetWndFocus();
-		}
-
 		// Already has focus?
 		if( pControl == m_pFocus ) return;
 		// Remove focus from old control
@@ -1100,6 +1091,9 @@ namespace DuiLib {
 			m_pLastFocus = m_pFocus;
 			m_pFocus = NULL;
 		}
+		// Win32 sends WM_SETFOCUS synchronously. Clear the previous control first,
+		// or OnSetFocus hands focus straight back to its native EDIT child.
+		if (!UIDESIGNMODE && GetWndFocus() != m_hWndPaint) SetWndFocus();
 		if( pControl == NULL ) return;
 		// Set focus to new control
 		if( pControl != NULL 

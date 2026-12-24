@@ -445,6 +445,38 @@ static void test_slim_scroll_drag()
     }
 }
 
+static void test_native_focus_handoff()
+{
+    struct Manager : CPaintManagerWin32UI {
+        UIWND GetWndFocus() override { return reinterpret_cast<UIWND>(1); }
+        void SetWndFocus() override {
+            // Win32 SetFocus sends WM_SETFOCUS synchronously, before returning.
+            LRESULT result = 0;
+            OnSetFocus(0, 0, result);
+        }
+    } manager;
+    struct Control : CControlUI {
+        int focusCount = 0;
+        void DoEvent(TEventUI& event) override {
+            if (event.Type == UIEVENT_SETFOCUS) ++focusCount;
+            CControlUI::DoEvent(event);
+        }
+    } first, second;
+    first.SetManager(&manager, NULL, false);
+    second.SetManager(&manager, NULL, false);
+    manager.SetFocus(&first);
+    CHECK(first.focusCount == 1);
+    manager.SetFocus(&second);
+    CHECK(first.focusCount == 1 && second.focusCount == 1);
+    second.SetInternVisible(false);
+    CHECK(manager.GetFocus() == NULL && second.focusCount == 1);
+    manager.SetFocus(&first);
+    manager.SetWndFocus(); // Genuine host reactivation still restores the active control.
+    CHECK(first.focusCount == 3);
+    first.SetVisible(false);
+    CHECK(manager.GetFocus() == NULL && first.focusCount == 3);
+}
+
 static void test_layout_noop_and_early_dpi()
 {
     CPaintManagerWin32UI pm;
@@ -484,6 +516,7 @@ int main()
 	RUN_TEST(test_work_area_and_tracking);
 	RUN_TEST(test_scroll_range_after_resize);
 	RUN_TEST(test_slim_scroll_drag);
+	RUN_TEST(test_native_focus_handoff);
 	RUN_TEST(test_layout_noop_and_early_dpi);
 
 	wprintf(L"== %d passed, %d failed ==\n", g_passed, g_failed);
