@@ -21,6 +21,8 @@ namespace DuiLib
 		virtual void SetEnabled(bool bEnable = true) override;
 		virtual void SetFocus() override;
 
+		void SetSlimThumb(bool enabled);
+
 		bool IsHorizontal();
 		void SetHorizontal(bool bHorizontal = true);
 		int GetScrollRange() const;
@@ -99,6 +101,14 @@ namespace DuiLib
 			DEFAULT_TIMERID = 10,
 		};
 
+		void UpdateThumbDrag(const CDuiPoint& point);
+
+		bool m_bSlimThumb;
+		bool m_bSavedButton1;
+		bool m_bSavedButton2;
+		bool m_bSavedHorizontal;
+		CDuiSize m_cxySavedFixed;
+		int m_nDragThumbStart;
 		bool m_bHorizontal;
 		int m_nRange;
 		int m_nScrollPos;

@@ -403,6 +403,48 @@ static void test_scroll_range_after_resize()
     CHECK(column.GetScrollRange().cx == 0 && column.GetScrollRange().cy == 0);
 }
 
+static void test_slim_scroll_drag()
+{
+    CPaintManagerWin32UI manager;
+    for (int dpi : {96, 144, 192}) {
+        manager.GetDPIObj()->SetScale(dpi);
+        for (bool horizontal : {false, true}) {
+            CScrollBarUI bar;
+            bar.SetManager(&manager, NULL, false);
+            bar.SetHorizontal(horizontal);
+            const int original = horizontal ? bar.GetFixedHeight() : bar.GetFixedWidth();
+            bar.SetSlimThumb(true);
+            const int width = dpi / 8;
+            CHECK(!bar.GetShowButton1() && !bar.GetShowButton2());
+            CHECK((horizontal ? bar.GetFixedHeight() : bar.GetFixedWidth()) == width);
+            bar.SetPos(CDuiRect(0, 0, horizontal ? 400 : width, horizontal ? width : 400), false);
+            bar.SetScrollRange(400);
+            auto send = [&](int type, int at) {
+                TEventUI event{};
+                event.Type = type;
+                event.ptMouse.x = horizontal ? at : 1;
+                event.ptMouse.y = horizontal ? 1 : at;
+                bar.DoEvent(event);
+            };
+            send(UIEVENT_BUTTONDOWN, 10);
+            send(UIEVENT_MOUSEMOVE, 110);
+            CHECK(bar.GetScrollPos() == 200);
+            send(UIEVENT_BUTTONUP, 210);
+            CHECK(bar.GetScrollPos() == 400);
+            send(UIEVENT_BUTTONDOWN, 220);
+            send(UIEVENT_BUTTONUP, 20);
+            CHECK(bar.GetScrollPos() == 0);
+            bar.SetScrollRange(2000000000);
+            send(UIEVENT_BUTTONDOWN, 3);
+            send(UIEVENT_BUTTONUP, 403 - width);
+            CHECK(bar.GetScrollPos() == 2000000000);
+            bar.SetSlimThumb(false);
+            CHECK(bar.GetShowButton1() && bar.GetShowButton2());
+            CHECK((horizontal ? bar.GetFixedHeight() : bar.GetFixedWidth()) == original);
+        }
+    }
+}
+
 static void test_layout_noop_and_early_dpi()
 {
     CPaintManagerWin32UI pm;
@@ -441,6 +483,7 @@ int main()
 	RUN_TEST(test_setinitdpi_flag);
 	RUN_TEST(test_work_area_and_tracking);
 	RUN_TEST(test_scroll_range_after_resize);
+	RUN_TEST(test_slim_scroll_drag);
 	RUN_TEST(test_layout_noop_and_early_dpi);
 
 	wprintf(L"== %d passed, %d failed ==\n", g_passed, g_failed);
