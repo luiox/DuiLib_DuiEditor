@@ -106,6 +106,10 @@ namespace DuiLib {
 
 	CPaintManagerUI::~CPaintManagerUI()
 	{
+		// GetDPIObj allocates this object for the manager; derived backends may
+		// already have released it (and must leave the pointer null).
+		delete m_pDPI;
+		m_pDPI = NULL;
 // 		if(m_pLangManager){ delete m_pLangManager; m_pLangManager = NULL; }
 // 
 // 		// Delete the control-tree structures
@@ -968,26 +972,27 @@ namespace DuiLib {
 	// 最大化窗口仍交给系统(与原逻辑一致,忽略建议矩形)。
 	void DuiLib::CPaintManagerUI::SetDPI(int iDPI, const CDuiRect* pSuggestedRect)
 	{
-		int scale1 = GetDPIObj()->GetScale();
-		GetDPIObj()->SetScale(iDPI);
-		int scale2 = GetDPIObj()->GetScale();
-		ResetDPIAssets();
+		if (iDPI <= 0 || MulDiv(iDPI, 100, 96) <= 0) return;
+		CDPI* dpi = GetDPIObj();
+		const int oldScale = dpi->GetScale();
+		dpi->SetScale(iDPI);
+		const int newScale = dpi->GetScale();
+		const bool changed = oldScale != newScale;
+		if (changed) ResetDPIAssets();
+
 		CDuiRect rcWnd;
-		GetWindowRect(&rcWnd);
-		CDuiRect*  prcNewWindow = &rcWnd;
-		if (!IsZoomed())
-		{
-			if (pSuggestedRect != NULL) {
-				rcWnd = *pSuggestedRect;
+		if ((changed || pSuggestedRect != NULL) && GetWindowRect(&rcWnd)) {
+			if (!IsZoomed()) {
+				if (pSuggestedRect != NULL) {
+					rcWnd = *pSuggestedRect;
+				} else if (oldScale > 0) {
+					rcWnd.right = rcWnd.left + MulDiv(rcWnd.right - rcWnd.left, newScale, oldScale);
+					rcWnd.bottom = rcWnd.top + MulDiv(rcWnd.bottom - rcWnd.top, newScale, oldScale);
+				}
 			}
-			else {
-				CDuiRect rc = rcWnd;
-				rc.right = rcWnd.left + (rcWnd.right - rcWnd.left) * scale2 / scale1;
-				rc.bottom = rcWnd.top + (rcWnd.bottom - rcWnd.top) * scale2 / scale1;
-				prcNewWindow = &rc;
-			}
+			SetWindowPos(rcWnd.left, rcWnd.top, rcWnd.right - rcWnd.left, rcWnd.bottom - rcWnd.top,
+				SWP_NOZORDER | SWP_NOACTIVATE);
 		}
-		SetWindowPos(prcNewWindow->left, prcNewWindow->top, prcNewWindow->right - prcNewWindow->left, prcNewWindow->bottom - prcNewWindow->top, SWP_NOZORDER | SWP_NOACTIVATE);
 		if (GetRoot() != NULL) GetRoot()->NeedUpdate();
 		PostMessage(UIMSG_SET_DPI, 0, 0);
 	}
@@ -1026,23 +1031,31 @@ namespace DuiLib {
 	void DuiLib::CPaintManagerUI::ResetDPIAssets()
 	{
 		RemoveAllDrawInfos();
-		RemoveAllImages();;
+		RemoveAllImages();
 
+#ifdef DUILIB_WIN32
+		// GDI font rebuilding measures against the paint DC; it is not available
+		// until the Win32 manager has been initialized with a window.
+		if (GetPaintDC() == NULL) return;
+#endif
 		for (int it = 0; it < m_ResInfo.m_CustomFonts.GetSize(); it++) {
 			UIFont* pFontInfo = static_cast<UIFont*>(m_ResInfo.m_CustomFonts.Find(m_ResInfo.m_CustomFonts[it]));
-			pFontInfo->RebuildFont(this);
+			if (pFontInfo) pFontInfo->RebuildFont(this);
 		}
-		m_ResInfo.m_DefaultFontInfo->RebuildFont(this);
+		if (m_ResInfo.m_DefaultFontInfo && !m_ResInfo.m_DefaultFontInfo->GetFontName().IsEmpty())
+			m_ResInfo.m_DefaultFontInfo->RebuildFont(this);
 
 		for (int it = 0; it < m_SharedResInfo.m_CustomFonts.GetSize(); it++) {
 			UIFont* pFontInfo = static_cast<UIFont*>(m_SharedResInfo.m_CustomFonts.Find(m_SharedResInfo.m_CustomFonts[it]));
-			pFontInfo->RebuildFont(this);
+			if (pFontInfo) pFontInfo->RebuildFont(this);
 		}
-		m_SharedResInfo.m_DefaultFontInfo->RebuildFont(this);
+		if (m_SharedResInfo.m_DefaultFontInfo)
+			m_SharedResInfo.m_DefaultFontInfo->RebuildFont(this);
 
 #ifdef DUILIB_WIN32
+		if (!GetRoot()) return;
 		CStdPtrArray *richEditList = FindSubControlsByInterface(GetRoot(), DUI_CTR_RICHEDIT);
-		for (int i = 0; i < richEditList->GetSize(); i++)
+		for (int i = 0; richEditList && i < richEditList->GetSize(); i++)
 		{
 			CRichEditUI* pT = static_cast<CRichEditUI*>((*richEditList)[i]);
 			pT->SetFont(pT->GetFont());
@@ -2670,6 +2683,15 @@ namespace DuiLib {
 				return false;
 				return OnPrintClient(wParam, lParam, lRes); //预留，不调用
 				break;
+#ifdef DUILIB_WIN32
+			case WM_MOVE:
+				// Layered hosts use a separate popup EDIT, not a child that moves with its parent.
+				if (IsLayered() && m_pFocus) {
+					CEditUI* edit = static_cast<CEditUI*>(m_pFocus->GetInterface(DUI_CTR_EDIT));
+					if (edit) edit->UpdateNativeWindowPosition();
+				}
+				return false;
+#endif
 			case WM_DPICHANGED:
 				// #23-② manager 层统一接住跨屏 DPI 变化,采用系统建议矩形;
 				// 宿主仍可在 HandleCustomMessage 先行拦截,UIMSG_SET_DPI 供界面刷新

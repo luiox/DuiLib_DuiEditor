@@ -13,6 +13,7 @@ namespace DuiLib
 
 		virtual void Init() override;
 		virtual CDuiRect CalPos() override;
+		void UpdatePosition();
 
 		virtual void SetEditText(LPCTSTR sText) override;
 
@@ -27,11 +28,17 @@ namespace DuiLib
 	protected:
 		enum { 
 			DEFAULT_TIMERID = 20,
+			CLOSE_IF_UNFOCUSED = WM_APP + 0x351,
 		};
 
-		HBRUSH m_hBkBrush;
+		DWORD m_solidColor;
 		bool m_bDrawCaret;
 		CStdRefPtr<UIFont> m_font;
+		int m_fontScale;
+		int m_fontIndex;
+		RECT m_clipRect;
+		bool m_hasClip;
+		bool m_initializing;
 		CStdRefPtr<UIBitmap> m_bmpBrush;
 		CStdRefPtr<UIBrush> m_brush;
 	};

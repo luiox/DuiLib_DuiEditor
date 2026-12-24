@@ -36,6 +36,14 @@ namespace DuiLib
 
 	CEditUI::~CEditUI()
 	{
+#ifdef DUILIB_WIN32
+		// Destroy the child while its owner is still alive: OnFinalMessage and
+		// CEditWnd's destructor both access the owner synchronously.
+		if (m_pWindow != NULL) {
+			HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
+			if (::IsWindow(hwnd)) ::DestroyWindow(hwnd);
+		}
+#endif
 	}
 
 	LPCTSTR CEditUI::GetClass() const
@@ -69,17 +77,25 @@ namespace DuiLib
 			GetManager()->SetCursor(DUI_IBEAM);
 			return;
 		}
+#ifndef DUILIB_WIN32
 		if( event.Type == UIEVENT_WINDOWSIZE )
 		{
 			if( m_pWindow != NULL ) m_pManager->SetFocusNeeded(this);
 		}
+#endif
 		if( event.Type == UIEVENT_SCROLLWHEEL )
 		{
 			if( m_pWindow != NULL ) return;
 		}
 		if( event.Type == UIEVENT_SETFOCUS && IsEnabled() ) 
 		{
-			if( m_pWindow ) return;
+			if( m_pWindow ) {
+#ifdef DUILIB_WIN32
+				HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
+				if (::IsWindow(hwnd) && ::GetFocus() != hwnd) ::SetFocus(hwnd);
+#endif
+				return;
+			}
 			m_pWindow = new DuiLibEditWnd(this);
 			ASSERT(m_pWindow);
 			m_pWindow->Init();
@@ -169,8 +185,12 @@ namespace DuiLib
 
 	void CEditUI::SetSel(long nStartChar, long nEndChar)
 	{
-// 		if (m_pWindow != NULL) //Edit_SetSel(*m_pWindow, nStartChar,nEndChar);
-// 			m_pWindow->edit_SetSel(nStartChar, nEndChar);
+#ifdef DUILIB_WIN32
+		if (m_pWindow) {
+			HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
+			if (::IsWindow(hwnd)) ::SendMessage(hwnd, EM_SETSEL, nStartChar, nEndChar);
+		}
+#endif
 	}
 
 	void CEditUI::SetSelAll()
@@ -180,17 +200,32 @@ namespace DuiLib
 
 	void CEditUI::SetReplaceSel(LPCTSTR lpszReplace)
 	{
-// 		if (m_pWindow != NULL) //Edit_ReplaceSel(*m_pWindow, lpszReplace);
-// 			m_pWindow->edit_ReplaceSel(lpszReplace);
+#ifdef DUILIB_WIN32
+		if (m_pWindow && lpszReplace) {
+			HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
+			if (::IsWindow(hwnd)) ::SendMessage(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(lpszReplace));
+		}
+#endif
 	}
 	
+#ifdef DUILIB_WIN32
+	void CEditUI::UpdateNativeWindowPosition()
+	{
+		if (m_pWindow != NULL) static_cast<CEditWndWin32*>(m_pWindow)->UpdatePosition();
+	}
+#endif
+
 	void CEditUI::SetPos(CDuiRect rc, bool bNeedInvalidate)
 	{
 		CControlUI::SetPos(rc, bNeedInvalidate);
 		if( m_pWindow != NULL ) 
 		{
+#ifdef DUILIB_WIN32
+			UpdateNativeWindowPosition();
+#else
 			CDuiRect rcPos = m_pWindow->CalPos();
-			((DuiLibEditWnd *)m_pWindow)->SetWindowPos(rcPos.left, rcPos.top, rcPos.GetWidth(), rcPos.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);        
+			((DuiLibEditWnd *)m_pWindow)->SetWindowPos(rcPos.left, rcPos.top, rcPos.GetWidth(), rcPos.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
 		}
 	}
 
@@ -199,8 +234,12 @@ namespace DuiLib
 		CControlUI::Move(szOffset, bNeedInvalidate);
 		if( m_pWindow != NULL ) 
 		{
+#ifdef DUILIB_WIN32
+			UpdateNativeWindowPosition();
+#else
 			CDuiRect rcPos = m_pWindow->CalPos();
-			((DuiLibEditWnd *)m_pWindow)->SetWindowPos(rcPos.left, rcPos.top, rcPos.GetWidth(), rcPos.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);        
+			((DuiLibEditWnd *)m_pWindow)->SetWindowPos(rcPos.left, rcPos.top, rcPos.GetWidth(), rcPos.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
 		}
 	}
 
@@ -212,7 +251,7 @@ namespace DuiLib
 
 	void CEditUI::SetInternVisible(bool bVisible)
 	{
-		if( !IsVisible() && m_pWindow != NULL ) m_pManager->SetFocus(NULL);
+		CControlUI::SetInternVisible(bVisible);
 	}
 
 	CDuiSize CEditUI::EstimateSize(CDuiSize szAvailable)

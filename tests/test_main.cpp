@@ -19,6 +19,7 @@
 
 #define UILIB_STATIC
 #include "../DuiLib/UIlib.h"
+#include "../DuiLib/Utils/WindowGeometryWin32.h"
 
 using namespace DuiLib;
 
@@ -370,6 +371,58 @@ static void test_setinitdpi_flag()
 	CHECK(CPaintManagerUI::IsInitDPIFromMonitor() == false);
 }
 
+static void test_work_area_and_tracking()
+{
+    MONITORINFO monitor = { sizeof(monitor) };
+    monitor.rcMonitor = { -1600, -120, 0, 780 };
+    monitor.rcWork = { -1552, -88, 0, 780 };
+    MINMAXINFO limits = {};
+    WindowGeometry::ApplyWorkArea(limits, monitor, CDuiSize(320, 280), CDuiSize(0, 0));
+    CHECK(limits.ptMaxPosition.x == 48 && limits.ptMaxPosition.y == 32);
+    CHECK(limits.ptMaxSize.x == 1552 && limits.ptMaxSize.y == 868);
+    CHECK(limits.ptMinTrackSize.x == 320 && limits.ptMinTrackSize.y == 280);
+    WindowGeometry::ApplyWorkArea(limits, monitor, CDuiSize(2048, 1280), CDuiSize(800, 0));
+    CHECK(limits.ptMinTrackSize.x == 800 && limits.ptMinTrackSize.y == 868);
+}
+
+static void test_scroll_range_after_resize()
+{
+    CVerticalLayoutUI column;
+    column.EnableScrollBar(true, true);
+    CControlUI* wide = new CControlUI();
+    wide->SetMinWidth(350);
+    wide->SetFixedHeight(200);
+    column.Add(wide);
+    column.Add(new CControlUI());
+    column.SetPos(CDuiRect(0, 0, 250, 120), false);
+    CHECK(column.GetHorizontalScrollBar()->IsVisible());
+    CHECK(column.GetVerticalScrollBar()->IsVisible());
+    column.SetPos(CDuiRect(0, 0, 600, 480), false);
+    CHECK(!column.GetHorizontalScrollBar()->IsVisible());
+    CHECK(!column.GetVerticalScrollBar()->IsVisible());
+    CHECK(column.GetScrollRange().cx == 0 && column.GetScrollRange().cy == 0);
+}
+
+static void test_layout_noop_and_early_dpi()
+{
+    CPaintManagerWin32UI pm;
+    CControlUI control;
+    control.SetManager(&pm, NULL, false);
+    control.SetFixedWidth(40);
+    control.SetFixedHeight(32);
+    control.SetPos(CDuiRect(0, 0, 40, 32), false);
+    control.SetFixedWidth(40);
+    control.SetFixedHeight(32);
+    CHECK(!control.IsUpdateNeeded());
+    control.SetFixedHeight(33);
+    CHECK(control.IsUpdateNeeded());
+
+    pm.GetDPIObj()->SetScale(144);
+    pm.ResetDPIAssets(); // No HWND, paint DC or control tree yet.
+    pm.SetDPI(0);
+    CHECK(pm.GetDPIObj()->GetScale() == 150);
+}
+
 int main()
 {
 	wprintf(L"== duilib_test (3rd extraction regression gate) ==\n");
@@ -386,6 +439,9 @@ int main()
 	RUN_TEST(test_needupdate_while_hidden);
 	RUN_TEST(test_button_state_bkcolor_attrs);
 	RUN_TEST(test_setinitdpi_flag);
+	RUN_TEST(test_work_area_and_tracking);
+	RUN_TEST(test_scroll_range_after_resize);
+	RUN_TEST(test_layout_noop_and_early_dpi);
 
 	wprintf(L"== %d passed, %d failed ==\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

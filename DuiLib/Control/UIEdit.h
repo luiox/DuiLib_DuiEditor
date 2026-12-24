@@ -55,6 +55,10 @@ namespace DuiLib
 		void SetSelAll();
 		void SetReplaceSel(LPCTSTR lpszReplace);
 
+#ifdef DUILIB_WIN32
+		// Call after moving a layered host without a layout pass.
+		void UpdateNativeWindowPosition();
+#endif
 		void SetPos(CDuiRect rc, bool bNeedInvalidate = true) override;
 		void Move(CDuiSize szOffset, bool bNeedInvalidate = true) override;
 		void SetVisible(bool bVisible = true) override;

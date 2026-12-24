@@ -1,4 +1,5 @@
 ﻿#include "StdAfx.h"
+#include "../Utils/WindowGeometryWin32.h"
 
 #ifdef DUILIB_WIN32
 #include <algorithm>
@@ -198,26 +199,13 @@ namespace DuiLib
 
 	LRESULT WindowImplBase::OnGetMinMaxInfo(UINT uMsg, WPARAM wParam, LPARAM lParam, uiBool& bHandled)
 	{
-		MONITORINFO Monitor = {};
-		Monitor.cbSize = sizeof(Monitor);
-		::GetMonitorInfo(::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTOPRIMARY), &Monitor);
-		//RECT rcWork = Monitor.rcWork;
-		CDuiRect rcWork = Monitor.rcWork;
-		if( Monitor.dwFlags != MONITORINFOF_PRIMARY ) {
-			//::OffsetRect(&rcWork, -rcWork.left, -rcWork.top);
-			rcWork.Offset(-rcWork.left, -rcWork.top);
+		MONITORINFO monitor = { sizeof(monitor) };
+		if (!lParam || !::GetMonitorInfo(::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+			bHandled = uiFalse;
+			return 0;
 		}
-
-		LPMINMAXINFO lpMMI = (LPMINMAXINFO) lParam;
-		lpMMI->ptMaxPosition.x	= rcWork.left;
-		lpMMI->ptMaxPosition.y	= rcWork.top;
-		lpMMI->ptMaxSize.x = rcWork.right - rcWork.left;
-		lpMMI->ptMaxSize.y = rcWork.bottom - rcWork.top;
-		lpMMI->ptMaxTrackSize.x = m_pm.GetMaxInfo().cx == 0?rcWork.right - rcWork.left:m_pm.GetMaxInfo().cx;
-		lpMMI->ptMaxTrackSize.y = m_pm.GetMaxInfo().cy == 0?rcWork.bottom - rcWork.top:m_pm.GetMaxInfo().cy;
-		lpMMI->ptMinTrackSize.x = m_pm.GetMinInfo().cx;
-		lpMMI->ptMinTrackSize.y = m_pm.GetMinInfo().cy;
-
+		WindowGeometry::ApplyWorkArea(*reinterpret_cast<MINMAXINFO*>(lParam), monitor,
+			m_pm.GetMinInfo(), m_pm.GetMaxInfo());
 		bHandled = uiTrue;
 		return 0;
 	}
@@ -237,18 +225,7 @@ namespace DuiLib
 
 	LRESULT WindowImplBase::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, uiBool& bHandled)
 	{
-		CDuiSize szRoundCorner = m_pm.GetRoundCorner();
-#if defined(WIN32) && !defined(UNDER_CE)
-		if( !::IsIconic(*this) ) {
-			CDuiRect rcWnd;
-			::GetWindowRect(*this, &rcWnd);
-			rcWnd.Offset(-rcWnd.left, -rcWnd.top);
-			rcWnd.right++; rcWnd.bottom++;
-			HRGN hRgn = ::CreateRoundRectRgn(rcWnd.left, rcWnd.top, rcWnd.right, rcWnd.bottom, szRoundCorner.cx, szRoundCorner.cy);
-			::SetWindowRgn(*this, hRgn, uiTrue);
-			::DeleteObject(hRgn);
-		}
-#endif
+		WindowGeometry::UpdateRegion(*this, m_pm.GetRoundCorner());
 		bHandled = uiFalse;
 		return 0;
 	}
