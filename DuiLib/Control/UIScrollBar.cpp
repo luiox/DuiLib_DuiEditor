@@ -990,10 +990,17 @@ namespace DuiLib
 			if (cross <= 0 || length <= 0) return;
 			if (width > cross) width = cross;
 			if (width > length) width = length;
+			// Leave air at both ends without shortening the hit target or drag travel.
+			// Keep the minimum-sized thumb intact on very long lists.
+			const int gap = length >= 2 * cross ? cross / 4 : 0;
 			if (m_bHorizontal) {
+				capsule.left += gap;
+				capsule.right -= gap;
 				capsule.top += (cross - width) / 2;
 				capsule.bottom = capsule.top + width;
 			} else {
+				capsule.top += gap;
+				capsule.bottom -= gap;
 				capsule.left += (cross - width) / 2;
 				capsule.right = capsule.left + width;
 			}
