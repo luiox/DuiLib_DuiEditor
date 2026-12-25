@@ -12,12 +12,16 @@
   被移动/显隐的子控件区域出现残影（实测：搜索模式切换后 body 未下移的"鬼影"）。
 - 修复：重排分支末尾 `rcPaint = rcClient` 强制整窗重绘。
 
-### 2. LockUpdate 期间仍实际执行绘制，DWM 显示旧帧被拉伸 [已修]
+### 2. LockUpdate 期间仍实际执行绘制，DWM 显示旧帧被拉伸 [已修，2026-09-09 修订]
 - 位置：同文件 `OnPaint`
-- 现象：宿主在 WM_ENTRYSIZEMOVE/WM_SIZING 期间 `SetLockUpdate(true)` 想去闪烁，
+- 现象：宿主在 WM_ENTERSIZEMOVE/WM_SIZING 期间 `LockUpdate(true)` 想去闪烁，
   但绘制路径照走，DWM 拉伸旧帧反而闪烁。
-- 修复：`m_bLockUpdate` 时仅 BeginPaint/EndPaint 校验更新区域，不绘制；
-  WM_EXITSIZEMOVE 后由宿主统一重排。
+- 修复：`m_bLockUpdate` 时不重排、不重绘控件（`m_bUpdateNeeded` 重排分支同样被
+  锁定挡住），WM_EXITSIZEMOVE 后由宿主统一重排。
+- 修订（2026-09-09，见 #21）：最初实现为"仅 BeginPaint/EndPaint 校验、完全不绘制"，
+  副作用是窗口扩大时新暴露条带被校验后永不绘制（空白/未定义像素，即 mlaunch
+  "向外拖大时新区域不显示"）。现锁定期仅对新暴露条带补底送显，不重绘控件、
+  不重排的去闪烁策略不变。
 
 ### 3. `CControlUI::NeedUpdate` 对不可见控件直接早退 [待修]
 - 位置：`DuiLib/Core/UIControl.cpp:1069`
@@ -30,6 +34,35 @@
 - 位置：`OnPaint` 的 `__FindControlsFromUpdate` 单控件分支
 - 现象：只对"被标记控件"按其当前 m_rcItem 重绘，控件自身 rect 变了但父容器
   未重排时画错位置。宿主侧统一走整窗重排规避（见 mlaunch UpdateSearchUi）。
+
+### 21. 窗口缩放三症状：扩大方向新区域空白 / 释放鼠标瞬间卡顿 / 后备位图反复销毁重建 [已修 2026-09-09]
+- 位置：`DuiLib/Core/UIManagerWin32.cpp` `OnPaint` 锁分支、
+  `DuiLib/Render/UIRender_gdi.cpp` `Resize`、`DuiLib/Core/UIWindowWin32.cpp:19`
+  （窗口类仅 CS_DBLCLKS，无 CS_HREDRAW/CS_VREDRAW）。
+- 根因：
+  ① 无 CS_HREDRAW/CS_VREDRAW 时系统对"扩大"只无效化新暴露条带；锁分支
+    `BeginPaint` 把它校验掉却从不绘制，且该校验发生在 `Render()->Resize`
+    之前——后备位图仍是旧尺寸，条带直到释放鼠标都无有效像素（症状一）。
+  ② `Resize` 每次尺寸变化销毁+重建 DIB（`CreateDIBSection` 全零初始化=黑图），
+    释放鼠标那一帧把"全树 SetPos 重排 + 大位图重分配 + 整窗 ClearAlpha/重绘/
+    BitBlt + 阴影 Update"压缩进一帧（症状二/三的释放爆发部分）。
+- 修复（最小 diff；**不**加 CS_HREDRAW/CS_VREDRAW——那会每个 sizing tick
+  全窗无效化，重绘量反而剧增）：
+  ① `UIRender_gdi::Resize` 改为"新建位图→旧内容左上对齐逐行拷入→SelectObject
+    切换并释放旧位图"；同尺寸调用维持早退。释放鼠标帧的 Resize 命中同尺寸
+    早退，大块分配从释放瞬间消失。
+  ② `OnPaint` 锁分支：仍不重排、不重绘控件（c329337 去闪烁策略保持），
+    但对"旧后备位图范围之外"的新暴露条带（右侧/底部两块，互斥不重叠）按
+    `GetRoot()->GetBkColor()` 补底（未设置时兜底不透明黑）并随帧 BitBlt 送显；
+    旧区域内的偶发局部无效化不重画，避免拖拽中把已显示内容抹成背景色。
+- 适用范围：内容保留在 GDI 后端实现（mlaunch 实际路径）；gdiplus/SDL 后端
+  `Resize` 未改，锁分支的条带补底逻辑为后端无关，仅"旧区像素保留"在那些
+  后端缺失（锁定期 ps.rcPaint 通常只含新条带，实际影响可忽略）。
+- 实测场景：mlaunch 主窗（12 组 171 条列表）向外/向内拖拽缩放：扩大过程新
+  区域即时显示窗口背景色，无空白/黑块/残影；释放后一帧完成重排，无可感知停顿。
+- 遗留：锁定期内容仍为"旧布局锚定左上 + 新区背景色"，重排只在结束后发生
+  （对齐原版行为）；持续缩放中的控件级重绘去闪烁（WM_SYNCPAINT/脏区合并）
+  仍为后续方向。
 
 ## 输入 / 焦点
 
@@ -125,32 +158,138 @@
 
 ### 16. xmake 构建脚本缺失 [已修]
 - 修复：根 `xmake.lua`（Win32/GDI 后端静态库；SDL 后端排除，走 CMake 的 Linux
-  路径不受影响）。排除项与理由见脚本头注释。
+  路径不受影响）。排除项完整清单与维护规则以
+  `3rd/README.md`「构建排除清单（单一事实源）」为准（2026-09 起单一事实源收敛到登记表；含 unzip.cpp 经 UIFile.cpp 文本包含仍在库内的事实更正）。
 
 ### 17. 源码编码混乱 [已修（上游）]
 - 上游 34cf1e3 已全量转 UTF-8 with BOM；此前 GBK 注释会导致 rg/grep 乱码、
   MSVC /utf-8 下告警。新提交请保持 UTF-8 BOM。
 
-### 18. tests/ 仅有孤立头文件，无测试基建 [待修]
-- 现状：`tests/test_invariant_nanosvg.h` 无 runner。
-- 建议：加一个最小 xmake test target（编译期断言或 gtest 单测），CI 里跑。
+### 18. tests/ 仅有孤立头文件，无测试基建 [已修 2026-09]
+- 修复：`tests/test_main.cpp` + 根 `xmake.lua` `target("duilib_test")`
+  （binary，`set_default(false)` 不进默认构建）。零外部依赖轻量断言，
+  覆盖：pugixml 独立 TU 解析/序列化（WCHAR_MODE ABI）、CDuiString、
+  CDuiRect（ATL 门控触点）、控件工厂（含 ATL 门控注册集合行为面）、
+  nanosvg 解析（含原 test_invariant_nanosvg.h 的 gradient-stops 不变量
+  移植，孤立头文件已删除）、stb PNG 写/读内存回路。
+- 运行：`xmake run duilib_test`（或 `xmake test`）。仅 `--kind=static`
+  （默认）下存在——nanosvg/stb 实现位于 IRender.cpp 单 TU 且不经 DLL
+  导出，shared 配置无法链接，属预期。
+- 过程发现：本仓 pugixml 库文件带 `pugi`→`ui_pugi` 命名空间重命名
+  （此前登记漏记），已补登记至 `3rd/pugixml/LOCAL_CHANGES.md` 与
+  `3rd/README.md` 上游合并策略表。
 
-### 19. pugixml.cpp 作为独立 TU 与 StdAfx 的 PUGIXML_HEADER_ONLY 冲突 [已修]
-- 位置：`DuiLib/StdAfx.h:82` 无条件 `#define PUGIXML_HEADER_ONLY`，
-  所有含 StdAfx.h 的 TU 内联一份 pugi 实现（inline COMDAT）；
-  `DuiLib/Utils/pugixml/pugixml.cpp` 独立编译时无此宏、产出强符号。
-- 现象：`add_files("DuiLib/**.cpp")` 类 glob 会把 pugixml.cpp 编进库——
-  shared 链接必 LNK2005/LNK1169；static 下也是一份冗余实现。
-- 修复：xmake.lua 排除 `DuiLib/Utils/pugixml/pugixml.cpp`。宿主侧以 glob
-  编源码时同样需要排除（mlaunch DuiLibLite 已同步）。
+### 19. pugixml header-only 全 TU 内联（#19） [已修 2026-09：转独立 TU]
+- 原状：`DuiLib/StdAfx.h` 无条件 `#define PUGIXML_HEADER_ONLY`，所有含
+  StdAfx.h 的 TU 内联一份 pugi 实现（inline COMDAT）——编译时间/体积税，
+  调试器里 pugixml 栈每 TU 一份；且 `pugixml.cpp` 若被 glob 编入会因
+  强符号冲突在 shared 链接 LNK2005/LNK1169。
+- 修复（2026-09 收口）：`StdAfx.h` 去掉 `PUGIXML_HEADER_ONLY`，只 include
+  `3rd/pugixml/pugixml.hpp` 引入声明；根 `xmake.lua` 的 `target("pugixml")`
+  改为 static，独立编译 `3rd/pugixml/pugixml.cpp`（`PUGIXML_WCHAR_MODE`
+  与 `_UNICODE` 头侧宏一致）。库文件魔改仅命名空间重命名
+  `pugi`→`ui_pugi`（2026-09 核实登记，见
+  `3rd/pugixml/LOCAL_CHANGES.md`），上游合并策略登记于
+  `3rd/README.md`。
+- 宿主注意：以 `DuiLib/**.cpp` glob 编源码的宿主（如 mlaunch
+  DuiLibLite）**必须同步编译 `3rd/pugixml/pugixml.cpp`**（此前
+  header-only 天然内联、无需此步），否则 pugi 符号无法解析。
 
-### 20. 构建依赖 VS 的 ATL 组件（atlimage.h） [规避]
-- 位置：`DuiLib/Control/UIImageBoxEx.h`（经 UIlib.h 无条件包含）→ atlimage.h。
+### 20. 构建依赖 VS 的 ATL 组件（atlimage.h） [已修 2026-09：DUILIB_NO_IMAGEBOXEX / DUILIB_NO_ACTIVEX 门控]
+- 位置：`DuiLib/Control/UIImageBoxEx.h:4`（经 UIlib.h 无条件包含）→ atlimage.h。
 - 现象：VS 未装"适用于最新 v143 生成工具的 C++ ATL"组件时任何包含 UIlib.h
   的 TU 直接 C1083；GitHub runner 自带 ATL 所以 CI 掩盖了本机缺组件的问题。
-- 规避：本机安装 ATL 组件（mlaunch 实测 14.44 工具集路径
-  `VC\Tools\MSVC\<ver>\atlmfc\include`）。注意 VS 组件装完后 xmake 需删
-  `%LOCALAPPDATA%\.xmake\cache\detect` 重新探测 vstudio 环境，`xmake f -c`
-  （项目级）清不掉该缓存。
-- 备注：若未来需要无 ATL 构建，可给 UIImageBoxEx.h / ControlFactory 的
-  CImageBoxExUI 注册加 `DUILIB_NO_IMAGEBOXEX` 门控（mlaunch 不使用该控件）。
+- 门控修复（2026-09 收口）：
+  - `DUILIB_NO_IMAGEBOXEX`：`UIlib.h` 的 UIImageBoxEx.h include、
+    ControlFactory 的 `CImageBoxExUI` 注册、UIImageBoxEx.cpp 整文件条件化，
+    定义后核心不依赖 atlimage.h；
+  - `DUILIB_NO_ACTIVEX`：**文档更正**——原备注认为仅 IMAGEBOXEX 门控即可
+    无 ATL 构建，实际 `UIFlash.cpp`（atlcomcli.h + CComPtr）与
+    `UIWebBrowser.cpp`（atlconv.h/atlcomcli.h）同样依赖 ATL，已一并门控
+    （UIlib.h include + ControlFactory 注册 + 文件级条件）。
+  - 门控暴露的隐藏传递依赖已就地修复（默认构建行为不变）：
+    ① `UIMsgWnd.cpp` 的 ATL `CRect` → `CDuiRect`（原经 atlimage.h→
+      atltypes.h 传递可见）；
+    ② `UIFile.cpp` 显式 `#include <shlwapi.h>`（原经 atlimage.h:48 传递
+      引入，PathIsRelative 才能解析）；
+    ③ `UIApplicationWin32.cpp` 的 ATL `CString`（3 处）→ `CDuiString`、
+      `::ATL::CRegKey` RAII → 显式 `RegCloseKey`；
+    ④ `TrayIcon.cpp`/`UIApplicationWin32.cpp` 显式
+      `#pragma comment(lib, shell32/advapi32)`（原靠 ATL 头 defaultlib
+      兜底）；xmake shared syslinks 补 `advapi32 shell32`。
+  - xmake 开关：`xmake f --no_imageboxex=y --no_activex=y`（默认全关 =
+    与既有行为一致），开关只加宏并移除对应 .cpp；验证见
+    `compile_commands.json` 中无任何 atlmfc/atl 路径。
+- 本机临时规避（历史记录）：安装 ATL 组件；注意装完需删
+  `%LOCALAPPDATA%\.xmake\cache\detect` 重新探测 vstudio 环境。
+
+## 高 DPI / 缩放
+
+> 2026-09 专项审计。对照参考：DuiLib_Ultimate `Demos/HiDPITest`、NIM
+> `DpiManager`、DUIThink `MMHelper/MMDPI`。验收工具：`Demos/HiDPITest`
+> （`xmake run duilib_hidpi`，运行时切 96~192 DPI + 跨屏拖动）。
+> 缩放模型备注：本库控件属性（fixedwidth/bordersize/padding/字号等）恒存
+> 96 DPI 逻辑值，getter / 构建时经 `CDpiBase::ScaleInt` 缩放（抽查
+> `UIControl.cpp` GetFixedWidth/GetBorderSize/GetPadding 与
+> `UIObject_gdi.cpp:90` 字体构建均符合），改动不得破坏该模型。
+
+### 22. XML `<Font default="true">` 默认字体被双重 DPI 缩放 [已修 2026-09]
+- 位置：`DuiLib/Core/UIDlgBuilder.cpp`（`<Font>` 节点 defaultfont 分支）。
+- 根因：builder 对 default 字体先 `GetDPIObj()->ScaleInt(size)` 再传
+  `SetDefaultFont`，而 `UIFont::CreateFont` 存原始值、`_buildFont` 构建时才
+  `ScaleInt`（`Render/UIObject_gdi.cpp:90` 等）→ 逻辑值位被存成已缩放值，
+  构建时再放大一次。同节点上一行 `AddFont(id, ...)` 传原始 size，两条路径
+  不一致；且 150% 下默认字体肉眼可见放大一档，跨档切 DPI 后字号持续错。
+- 修复：builder 侧去掉预缩放（最小 diff 一行），与 AddFont 路径对齐。
+- 回归门：`tests/test_main.cpp` `test_dpi_default_font_not_prescaled`
+  （144 DPI 下 `GetDefaultFontInfo()->iSize == 12`，修复前为 18）；
+  肉眼验证用 Demos/HiDPITest。
+
+### 23. DPI 初始化/响应链路仅覆盖 CFrameWnd 一族 [待修]
+- 位置：`DuiLib/Core/UIManager.cpp:952`（`GetDPIObj` 懒创建，默认
+  scale=96/100）、`DuiLib/Utils/UIFrameWndWin32.cpp:22`（初始 DPI 仅此处接
+  主屏）、`DuiLib/Utils/UIFrameWnd.cpp:181`（WM_DPICHANGED 仅
+  `CUIFrameWndBase::HandleCustomMessage` 接）。
+- 现象（代码层已核实）：
+  ① 不经 `CUIFrameWndWin32::Create` 的窗口（WindowImplBase、宿主自管
+    CWindowWnd + CPaintManagerUI）永远停在 100%——不缩放、不响应跨屏；
+  ② `WM_DPICHANGED` 未使用 lParam 的系统建议矩形（自算新位置在混合 DPI
+    多屏下可能与系统预期不一致）；
+  ③ `HandleCustomMessage` 里 `SetDPI` 后再调 `ResetDPIAssets()`（SetDPI
+    内部已调，重复无害，但说明链路认识不清）；
+  ④ 进程级 DPI 感知（`CDpiWin32::SetDPIAwareness`）无库内自动调用，宿主
+    漏调则整进程被 DWM 虚拟化，库内一切 DPI 机制空转（位图被系统拉伸）。
+  ⑤ `CDpiBase::ScaleIntBack(ScaleInt(x))` 在 scale>=100 时恒等（MulDiv
+    对称四舍五入，已加回归门 test_dpi_scale_roundtrip），但 scale<100
+    （降档）不成立（MulDiv(2,100,75)=3）——若引入 SDA 降档需先补
+    DUIThink MMDPI 式 ScaleVerify 往返校验。
+- 建议方向（逐项最小 diff）：初始 DPI 与 WM_DPICHANGED 下沉到
+  manager/窗口基类层（按窗口所在 monitor 取 DPI，多 manager 各自缩放）；
+  WM_DPICHANGED 采用建议矩形；文档/入口明确宿主必须先 SetDPIAwareness。
+- 借鉴：DUIThink `DUIWnd.cpp` 的 SetDpi→控件树 OnDpiChanged 虚链 +
+  DpiChanged 通知；Ultimate HiDPITest 按窗口处理。
+
+### 24. 多分辨率图片机制存在但受限，无矢量渲染 [待改进]
+- 位置：`DuiLib/Render/IRender.cpp` `tagTDrawInfo` 构造（"调整DPI资源"块）。
+- 现状：scale≠100 时按 `name@150.ext` 命名探测（`CUIFile::LoadFile` 试探），
+  命中则连 `source/corner` 一起缩放（与 Ultimate 同款约定）。
+- 限制：
+  ① `CDuiString::Replace(_T("."), sScale)` 替换**所有**点，多点文件名
+    （`icon.v2.png` → `icon@150.v2@150.png`）永远探测失败，静默回退位图
+    拉伸；
+  ② 未命中即拉伸原始位图，放大发糊（无分档缓存）；
+  ③ 3rd/ 已有 nanosvg，但 SVG 未按 scale 实时矢量出图，切 DPI 依赖
+    `ResetDPIAssets` 清缓存后按位图路径重载。
+- 建议：Replace 限首个点；SVG 路径按 `GetScale()` 矢量渲染（参考 DUIThink
+  `DUIImageBase` 的 `m_mapDpiImageInfo[scale]` 分档缓存，SVG 不缓存直接
+  渲染）；位图维持 `@N` 约定即可。
+
+### 25. 弹出窗口 DPI 传递无内部链路 [待修/待实测]
+- 位置：`DuiLib/Control/UIMenuWndWin32.cpp` / `UIMenuWndSdl.cpp` 的
+  `setDPI(int)`（库内无调用方）；`UIComboWndWin32` / `UIDateTimeWndWin32`
+  连 DPI 入口都没有（已核实无 setDPI 定义）。
+- 现象：弹窗各自新建 manager，`GetDPIObj` 懒创建默认 100%；宿主不手动调
+  `setDPI`，则 >100% 主屏上菜单按 96 DPI 布局，与主窗不匹配。
+- 建议：弹窗 Init 时从所属 manager 或
+  `GetDPIOfMonitorNearestToPoint`（弹锚点）取 DPI 同步，一处最小 diff。
+- 待实测：HiDPITest 验证窗内开菜单确认症状后收口。
