@@ -2606,6 +2606,19 @@ namespace DuiLib {
 	bool CPaintManagerUI::MessageHandler(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT& lRes)
 	{
 		if (m_hWndPaint == NULL) return false;
+#ifdef DUILIB_WIN32
+		if (uMsg == WM_CAPTURECHANGED || uMsg == WM_CANCELMODE) {
+			if (uMsg == WM_CAPTURECHANGED) m_bMouseCapture = false;
+			// Do not synthesize BUTTONUP: that would commit a new thumb position.
+			if (m_pEventClick) {
+				auto* bar = static_cast<CScrollBarUI*>(m_pEventClick->GetInterface(DUI_CTR_SCROLLBAR));
+				if (bar) {
+					m_pEventClick = NULL;
+					bar->CancelInteraction();
+				}
+			}
+		}
+#endif
 		// Cycle through listeners
 		for (int i = 0; i < m_aMessageFilters.GetSize(); i++)
 		{
@@ -2871,18 +2884,19 @@ namespace DuiLib {
 		CDuiPoint pt(lParam);
 		m_ptLastMousePos = pt;
 		if (m_pEventClick == NULL) return false;
+		// Detach before the synchronous WM_CAPTURECHANGED on a normal release.
+		CControlUI* pClick = m_pEventClick;
+		m_pEventClick = NULL;
 		ReleaseCapture();
 		TEventUI event = { 0 };
 		event.Type = UIEVENT_BUTTONUP;
-		event.pSender = m_pEventClick;
+		event.pSender = pClick;
 		event.wParam = wParam;
 		event.lParam = lParam;
 		event.ptMouse = pt;
 		event.wKeyState = (WORD)wParam;
 		event.dwTimestamp = GetTickCount();
 
-		CControlUI* pClick = m_pEventClick;
-		m_pEventClick = NULL;
 		pClick->Event(event);
 
 		return false;

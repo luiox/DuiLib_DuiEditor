@@ -234,13 +234,13 @@ namespace DuiLib {
 	void CPaintManagerWin32UI::SetCapture()
 	{
 		::SetCapture(m_hWndPaint);
-		m_bMouseCapture = true;
+		m_bMouseCapture = m_hWndPaint && ::GetCapture() == m_hWndPaint;
 	}
 
 	void CPaintManagerWin32UI::ReleaseCapture()
 	{
-		::ReleaseCapture();
 		m_bMouseCapture = false;
+		if (m_hWndPaint && ::GetCapture() == m_hWndPaint) ::ReleaseCapture();
 	}
 
 	bool CPaintManagerWin32UI::IsCaptured()
@@ -889,6 +889,7 @@ namespace DuiLib {
 		m_ptLastMousePos = pt;
 		if( m_pEventClick == NULL ) return false;
 		ReleaseCapture();
+		if (!m_pEventClick) return false; // capture loss cancelled the scroll bar
 		TEventUI event = { 0 };
 		event.Type = UIEVENT_CONTEXTMENU;
 		event.pSender = m_pEventClick;

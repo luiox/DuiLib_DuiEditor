@@ -21,6 +21,9 @@ namespace DuiLib
 		virtual void SetEnabled(bool bEnable = true) override;
 		virtual void SetFocus() override;
 
+		void SetInternVisible(bool bVisible = true) override;
+		void SetMouseEnabled(bool bEnable = true) override;
+		void CancelInteraction();
 		void SetSlimThumb(bool enabled);
 
 		bool IsHorizontal();
@@ -101,7 +104,7 @@ namespace DuiLib
 			DEFAULT_TIMERID = 10,
 		};
 
-		void UpdateThumbDrag(const CDuiPoint& point);
+		bool UpdateThumbDrag(const CDuiPoint& point);
 
 		bool m_bSlimThumb;
 		bool m_bSavedButton1;
@@ -115,7 +118,7 @@ namespace DuiLib
 		int m_nLineSize;
 		CContainerUI* m_pOwner;
 		int m_nLastScrollPos;
-		int m_nLastScrollOffset;
+		// Negative when idle; ignore timer messages queued before a cancellation.
 		int m_nScrollRepeatDelay;
 
 		CDuiString m_sBkNormalImage;

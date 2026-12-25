@@ -434,6 +434,20 @@ static void test_slim_scroll_drag()
             send(UIEVENT_BUTTONDOWN, 220);
             send(UIEVENT_BUTTONUP, 20);
             CHECK(bar.GetScrollPos() == 0);
+            for (int mode : {0, 1, 2, 3}) {
+                bar.SetScrollPos(0);
+                send(UIEVENT_BUTTONDOWN, 10);
+                send(UIEVENT_MOUSEMOVE, 110);
+                CHECK(bar.GetScrollPos() == 200);
+                if (mode == 0) bar.CancelInteraction();
+                if (mode == 1) { bar.SetVisible(false); bar.SetVisible(true); }
+                if (mode == 2) { bar.SetEnabled(false); bar.SetEnabled(true); }
+                if (mode == 3) { bar.SetInternVisible(false); bar.SetInternVisible(true); }
+                send(UIEVENT_MOUSEMOVE, 160);
+                send(UIEVENT_BUTTONUP, 210);
+                CHECK(bar.GetScrollPos() == 200);
+            }
+            bar.SetScrollPos(0);
             bar.SetScrollRange(2000000000);
             send(UIEVENT_BUTTONDOWN, 3);
             send(UIEVENT_BUTTONUP, 403 - width);

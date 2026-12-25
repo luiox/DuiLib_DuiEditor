@@ -16,7 +16,7 @@ namespace DuiLib
 
 	CScrollBarUI::CScrollBarUI() : m_bSlimThumb(false), m_bSavedButton1(true), m_bSavedButton2(true),
 		m_bSavedHorizontal(false), m_cxySavedFixed(0, 0), m_nDragThumbStart(0), m_bHorizontal(false), m_nRange(100), m_nScrollPos(0), m_nLineSize(8),
-		m_pOwner(NULL), m_nLastScrollPos(0), m_nLastScrollOffset(0), m_nScrollRepeatDelay(0), m_uButton1State(0), \
+		m_pOwner(NULL), m_nLastScrollPos(0), m_nScrollRepeatDelay(-1), m_uButton1State(0), \
 		m_uButton2State(0), m_uThumbState(0), m_bShowButton1(true), m_bShowButton2(true)
 	{
 		m_cxyFixed.cx = DEFAULT_SCROLLBAR_SIZE;
@@ -50,21 +50,42 @@ namespace DuiLib
 	{
 		if( m_bVisible == bVisible ) return;
 
-		bool v = IsVisible();
 		m_bVisible = bVisible;
-
-		if( IsFocused() ) SetFocusState(false);
-
+		if (!bVisible) CancelInteraction();
+		if (IsFocused()) SetFocusState(false);
 	}
 
-	void CScrollBarUI::SetEnabled(bool bEnable)
+	void CScrollBarUI::SetInternVisible(bool visible)
 	{
-		CControlUI::SetEnabled(bEnable);
-		if( !IsEnabled() ) {
-			m_uButton1State = 0;
-			m_uButton2State = 0;
-			m_uThumbState = 0;
-		}
+		CControlUI::SetInternVisible(visible);
+		if (!visible) CancelInteraction();
+	}
+
+	void CScrollBarUI::SetMouseEnabled(bool enabled)
+	{
+		CControlUI::SetMouseEnabled(enabled);
+		if (!enabled) CancelInteraction();
+	}
+
+	void CScrollBarUI::SetEnabled(bool enabled)
+	{
+		CControlUI::SetEnabled(enabled);
+		if (!enabled) CancelInteraction();
+	}
+
+	void CScrollBarUI::CancelInteraction()
+	{
+		const bool active = m_nScrollRepeatDelay >= 0;
+		if (!active && !(m_uButton1State | m_uButton2State | m_uThumbState)) return;
+		if (active && !(m_uThumbState & UISTATE_CAPTURED) && m_pManager)
+			m_pManager->KillTimer(this, DEFAULT_TIMERID);
+		m_nScrollRepeatDelay = -1;
+		m_uButton1State = m_uButton2State = m_uThumbState = 0;
+		Invalidate();
+#ifdef DUILIB_WIN32
+		// ReleaseCapture may synchronously call us again via WM_CAPTURECHANGED.
+		if (active && m_pManager && m_pManager->IsCaptured()) m_pManager->ReleaseCapture();
+#endif
 	}
 
 	void CScrollBarUI::SetFocus()
@@ -572,13 +593,13 @@ namespace DuiLib
 		}
 	}
 
-	void CScrollBarUI::UpdateThumbDrag(const CDuiPoint& point)
+	bool CScrollBarUI::UpdateThumbDrag(const CDuiPoint& point)
 	{
 		const int trackStart = m_bHorizontal ? m_rcButton1.right : m_rcButton1.bottom;
 		const int trackEnd = m_bHorizontal ? m_rcButton2.left : m_rcButton2.top;
 		const int thumbLength = m_bHorizontal ? m_rcThumb.right - m_rcThumb.left : m_rcThumb.bottom - m_rcThumb.top;
 		const long long travel = static_cast<long long>(trackEnd) - trackStart - thumbLength;
-		if (travel <= 0 || m_nRange <= 0) return;
+		if (travel <= 0 || m_nRange <= 0) return false;
 		const long long delta = m_bHorizontal ? static_cast<long long>(point.x) - m_ptLastMouse.x
 		                                       : static_cast<long long>(point.y) - m_ptLastMouse.y;
 		long long position = static_cast<long long>(m_nDragThumbStart) - trackStart + delta;
@@ -586,12 +607,14 @@ namespace DuiLib
 		if (position > travel) position = travel;
 		const int value = delta == 0 ? m_nLastScrollPos :
 			static_cast<int>((position * m_nRange + travel / 2) / travel);
+		if (value == m_nScrollPos) return false;
 		if (m_pOwner != NULL) {
 			CDuiSize ownerPos = m_pOwner->GetScrollPos();
 			if (m_bHorizontal) ownerPos.cx = value; else ownerPos.cy = value;
 			m_pOwner->SetScrollPos(ownerPos);
 		} else SetScrollPos(value);
 		Invalidate();
+		return true;
 	}
 
 	void CScrollBarUI::DoEvent(TEventUI& event)
@@ -614,9 +637,15 @@ namespace DuiLib
 		{
 			if( !IsEnabled() ) return;
 
-			m_nLastScrollOffset = 0;
+#ifdef DUILIB_WIN32
+			if (m_pManager && m_pManager->GetPaintWindow()) {
+				m_pManager->SetCapture();
+				if (!m_pManager->IsCaptured()) return;
+			}
+#endif
 			m_nScrollRepeatDelay = 0;
-			m_pManager->SetTimer(this, DEFAULT_TIMERID, 50U);
+			if (m_pManager && !m_rcThumb.PtInRect(event.ptMouse))
+				m_pManager->SetTimer(this, DEFAULT_TIMERID, 50U);
 
 			//if( ::PtInRect(&m_rcButton1, event.ptMouse) ) {
 			if( m_rcButton1.PtInRect(event.ptMouse) ) {
@@ -677,35 +706,23 @@ namespace DuiLib
 		}
 		if( event.Type == UIEVENT_BUTTONUP )
 		{
-			if ((m_uThumbState & UISTATE_CAPTURED) != 0) {
-				UpdateThumbDrag(event.ptMouse);
-				if (m_pManager != NULL) m_pManager->SendNotify(this, DUI_MSGTYPE_SCROLL);
-			}
-			m_nScrollRepeatDelay = 0;
-			m_nLastScrollOffset = 0;
-			if (m_pManager != NULL) m_pManager->KillTimer(this, DEFAULT_TIMERID);
-
-			if( (m_uThumbState & UISTATE_CAPTURED) != 0 ) {
-				m_uThumbState &= ~( UISTATE_CAPTURED | UISTATE_PUSHED );
-				if (IsEnabled() && m_rcThumb.PtInRect(event.ptMouse)) m_uThumbState |= UISTATE_HOT;
-				else m_uThumbState &= ~UISTATE_HOT;
-				Invalidate();
-			}
-			else if( (m_uButton1State & UISTATE_PUSHED) != 0 ) {
-				m_uButton1State &= ~UISTATE_PUSHED;
-				Invalidate();
-			}
-			else if( (m_uButton2State & UISTATE_PUSHED) != 0 ) {
-				m_uButton2State &= ~UISTATE_PUSHED;
-				Invalidate();
-			}
+			if (m_nScrollRepeatDelay < 0) return;
+			const bool dragging = (m_uThumbState & UISTATE_CAPTURED) != 0;
+			if (!dragging && m_pManager) m_pManager->KillTimer(this, DEFAULT_TIMERID);
+			m_nScrollRepeatDelay = -1;
+			m_uButton1State &= ~UISTATE_PUSHED;
+			m_uButton2State &= ~UISTATE_PUSHED;
+			m_uThumbState &= ~(UISTATE_CAPTURED | UISTATE_PUSHED | UISTATE_HOT);
+			if (dragging) UpdateThumbDrag(event.ptMouse);
+			if (IsEnabled() && m_rcThumb.PtInRect(event.ptMouse)) m_uThumbState |= UISTATE_HOT;
+			Invalidate();
+			if (dragging && m_pManager) m_pManager->SendNotify(this, DUI_MSGTYPE_SCROLL);
 			return;
 		}
 		if( event.Type == UIEVENT_MOUSEMOVE )
 		{
 			if( (m_uThumbState & UISTATE_CAPTURED) != 0 ) {
-				UpdateThumbDrag(event.ptMouse);
-				if (m_pManager != NULL) m_pManager->SendNotify(this, DUI_MSGTYPE_SCROLL);
+				if (UpdateThumbDrag(event.ptMouse) && m_pManager) m_pManager->SendNotify(this, DUI_MSGTYPE_SCROLL);
 			}
 			else {
 				if( (m_uThumbState & UISTATE_HOT) != 0 ) {
@@ -732,6 +749,7 @@ namespace DuiLib
 		}
 		if( event.Type == UIEVENT_TIMER && event.wParam == DEFAULT_TIMERID )
 		{
+			if (m_nScrollRepeatDelay < 0) return;
 			++m_nScrollRepeatDelay;
 			if( (m_uThumbState & UISTATE_CAPTURED) != 0 ) {
 				return; // Dragging is applied immediately on mouse movement.
