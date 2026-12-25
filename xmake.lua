@@ -23,8 +23,12 @@ option("no_activex")
     set_description("Omit the ATL-based Flash and WebBrowser controls")
 option_end()
 
--- This fork uses ui_pugi, not the system pugixml ABI. Keep the standalone
--- library name for luiox-repo, but do not take over a host's pugixml target.
+option("duilib_sdl_prefix")
+    set_default("")
+    set_showmenu(true)
+    set_description("SDL3 + SDL3_ttf install prefix (include/ and lib/)")
+option_end()
+
 local function build_mode()
     if is_mode("debug") then
         set_symbols("debug")
@@ -34,12 +38,18 @@ local function build_mode()
     end
 end
 
+-- This fork uses ui_pugi, not the system pugixml ABI. Keep the standalone
+-- library name for luiox-repo, but do not take over a host's pugixml target.
 target(xml)
     set_kind("static")
     set_languages("cxx17")
     build_mode()
     add_files("3rd/pugixml/pugixml.cpp")
-    add_defines("PUGIXML_WCHAR_MODE")
+    if is_plat("windows") then
+        add_defines("PUGIXML_WCHAR_MODE")
+    else
+        add_cxflags("-fPIC")
+    end
 target_end()
 
 target("DuiLib")
@@ -54,29 +64,56 @@ target("DuiLib")
     add_files("DuiLib/*.cpp", "DuiLib/Control/*.cpp", "DuiLib/Core/*.cpp",
               "DuiLib/Layout/*.cpp", "DuiLib/Render/*.cpp", "DuiLib/Utils/*.cpp")
     remove_files("DuiLib/Utils/unzip.cpp", "DuiLib/Utils/UIDataExchange.cpp")
-    remove_files("DuiLib/**/*Sdl.cpp", "DuiLib/**/*SDL.cpp")
-    add_defines("WIN32", "WINDOWS", "UNICODE", "_UNICODE", {public = true})
-    if kind == "static" then
-        add_defines("UILIB_STATIC", {public = true})
+    if is_plat("windows") then
+        remove_files("DuiLib/**/*Sdl.cpp", "DuiLib/**/*SDL.cpp")
+        add_defines("WIN32", "WINDOWS", "UNICODE", "_UNICODE", {public = true})
+        if kind == "static" then
+            add_defines("UILIB_STATIC", {public = true})
+        else
+            add_defines("UILIB_EXPORTS")
+        end
+        add_syslinks("user32", "gdi32", "gdiplus", "comctl32", "ole32", "oleaut32",
+                     "imm32", "winmm", "version", "uxtheme", "advapi32", "shell32",
+                     {public = kind == "static"})
     else
-        add_defines("UILIB_EXPORTS")
+        remove_files("DuiLib/**/*Win32.cpp", "DuiLib/Render/*_gdi.cpp", "DuiLib/Render/*_gdiplus.cpp")
+        add_defines("DUILIB_SDL", {public = true})
+        add_cxflags("-fPIC")
+        local prefix = get_config("duilib_sdl_prefix") or ""
+        if prefix ~= "" then
+            add_includedirs(path.join(prefix, "include"))
+            add_linkdirs(path.join(prefix, "lib"), {public = true})
+        else
+            -- Also allows cross-compiling static archives before the SDL SDK is linked.
+            add_includedirs("3rd/SDL/include", "3rd/SDL_ttf/include")
+        end
+        add_syslinks("SDL3_ttf", "SDL3", {public = true})
+        if is_plat("linux") then
+            add_syslinks("X11", "pthread", "dl", {public = true})
+        end
     end
-    add_syslinks("user32", "gdi32", "gdiplus", "comctl32", "ole32", "oleaut32",
-                 "imm32", "winmm", "version", "uxtheme", "advapi32", "shell32",
-                 {public = kind == "static"})
-    if has_config("no_imageboxex") then
+    if not is_plat("windows") or has_config("no_imageboxex") then
         add_defines("DUILIB_NO_IMAGEBOXEX", {public = true})
         remove_files("DuiLib/Control/UIImageBoxEx.cpp")
     end
-    if has_config("no_activex") then
+    if not is_plat("windows") or has_config("no_activex") then
         add_defines("DUILIB_NO_ACTIVEX", {public = true})
         remove_files("DuiLib/Control/UIFlash.cpp", "DuiLib/Control/UIWebBrowser.cpp")
     end
     on_load(function (target)
+        assert(target:is_plat("windows", "linux", "macosx", "android"),
+               "DuiLib supports Windows/MSVC, Linux, macOS and Android NDK")
         assert(target:is_static() or target:is_shared(), "DuiLib requires -k static or -k shared")
     end)
 target_end()
 
 if standalone then
-    includes("tests", "Demos/HiDPITest")
+    if not is_plat("android") then
+        includes("tests")
+    end
+    if is_plat("windows") then
+        includes("Demos/HiDPITest")
+    elseif is_plat("linux", "macosx") then
+        includes("Linux/gcc")
+    end
 end

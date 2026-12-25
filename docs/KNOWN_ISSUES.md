@@ -158,8 +158,8 @@
   release/debug 矩阵，产物上传）。
 
 ### 16. xmake 构建脚本缺失 [已修]
-- 修复：根 `xmake.lua`（Win32/GDI 后端静态库；SDL 后端排除，走 CMake 的 Linux
-  路径不受影响）。排除项完整清单与维护规则以
+- 修复：根 `xmake.lua`（Windows 用 Win32/GDI，Linux、macOS、Android 用 SDL3；
+  上游 CMake 路径不受影响）。排除项完整清单与维护规则以
   `3rd/README.md`「构建排除清单（单一事实源）」为准（2026-09 起单一事实源收敛到登记表；含 unzip.cpp 经 UIFile.cpp 文本包含仍在库内的事实更正）。
 
 ### 17. 源码编码混乱 [已修（上游）]
