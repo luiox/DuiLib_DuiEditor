@@ -45,19 +45,16 @@ jobs:
       - run: xmake run duilib_smoke
       - if: matrix.kind == 'static'
         run: xmake run duilib_test
-      - run: xmake install -o sdk
-      - name: Check SDK contents
-        shell: pwsh
-        run: |
-          $files = 'include/UIlib.h', 'include/Core/UIManager.h', 'include/Utils/flash11.tlh', 'lib/DuiLib.lib'
-          $files += if ('${{ matrix.kind }}' -eq 'shared') { 'bin/DuiLib.dll' } else { 'lib/pugixml.lib' }
-          foreach ($file in $files) {
-            if (!(Test-Path "sdk/$file" -PathType Leaf)) { throw "Missing $file" }
-          }
+      - run: xmake install -o build/sdk
+      - name: Configure independent consumer of the staged Windows SDK
+        run: >-
+          xmake f -P tests/sdk -a ${{ matrix.arch }} -m ${{ matrix.mode }}
+          -k ${{ matrix.kind }} --lite=${{ matrix.lite }} -y
+      - run: xmake run -P tests/sdk sdk_smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: DuiLib-windows-${{ matrix.arch }}-${{ matrix.kind }}-${{ matrix.mode }}-lite-${{ matrix.lite }}
-          path: sdk/
+          path: build/sdk/
           if-no-files-found: error
 
   sdl:
