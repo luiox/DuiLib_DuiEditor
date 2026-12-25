@@ -295,7 +295,7 @@ namespace DuiLib {
 			{
 				if (shapes->fill.type == NSVG_PAINT_COLOR)
 					if (shapes->fill.color != 0)
-						shapes->fill.color = fillcolor.ToCOLORREF();
+						shapes->fill.color = 0xFF000000u | fillcolor.ToCOLORREF(); // NanoSVG expects opaque ABGR.
 				shapes = shapes->next;
 			}
 		}

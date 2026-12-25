@@ -124,6 +124,15 @@ static void test_duistring_ops()
 }
 
 // 4. CDuiRect 四参构造（ATL 门控改造触点）+ 几何
+static void test_colorref_conversion()
+{
+    CDuiColor color(0x78123456u);
+    CHECK(color.ToCOLORREF() == 0x00563412u);
+    color.FromCOLORREF(0x00563412u);
+    CHECK(color == 0xFF123456u);
+    CHECK(color.ToCOLORREF() == 0x00563412u);
+}
+
 static void test_duirect_ctor_and_geometry()
 {
 	CDuiRect rc(10, 20, 110, 70);
@@ -517,6 +526,7 @@ int main()
 	RUN_TEST(test_pugixml_parse_basic);
 	RUN_TEST(test_pugixml_edit_roundtrip);
 	RUN_TEST(test_duistring_ops);
+	RUN_TEST(test_colorref_conversion);
 	RUN_TEST(test_duirect_ctor_and_geometry);
 	RUN_TEST(test_control_factory);
 	RUN_TEST(test_nanosvg_parse);
