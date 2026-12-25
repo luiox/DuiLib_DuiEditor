@@ -3,23 +3,30 @@
 [![build](https://github.com/luiox/DuiLib_DuiEditor/actions/workflows/build.yml/badge.svg)](https://github.com/luiox/DuiLib_DuiEditor/actions/workflows/build.yml)
 
 > 本仓库是 [xfcanyue/DuiLib_DuiEditor](https://github.com/xfcanyue/DuiLib_DuiEditor) 的下游 fork，
-> 在上游基础上维护：Windows 构建脚本与 CI、实测 bug 修复、已知问题清单。
+> 在上游基础上维护：跨平台 xmake 构建与 CI、实测 bug 修复、已知问题清单。
 > 上游合并策略：保持最小 diff，逐条对照 `docs/KNOWN_ISSUES.md`。
 
-## 构建（Windows / MSVC / GDI 后端）
+## 用 xmake 构建 DuiLib 核心库
+
+从仓库根目录运行。CI 使用 xmake 3.0.9 和 C++17；此入口不构建 MFC 编辑器、插件或 APK。
 
 ```powershell
-xmake f -p windows -a x64 -m release   # 首次配置；debug 同理
-xmake                                  # 构建静态库 DuiLib.lib
-xmake f --kind=shared                  # 如需动态库
+xmake f -c -p windows -a x64 -m release -k static -y
+xmake build DuiLib
+xmake test
+xmake install -o build/sdk
 ```
 
-* 产物：静态库（使用方需定义 `UILIB_STATIC`）。
-* Win32 构建排除 SDL 后端源码（`*Sdl*.cpp`，由 `DUILIB_SDL` 宏门控）；
-  Linux/macOS 的 SDL 构建走 `DuiLib/CMakeLists.txt`。
-* CI：GitHub Actions（windows-latest，release/debug 双矩阵），见
-  `.github/workflows/build.yml`。
-* 已知问题与修复状态：`docs/KNOWN_ISSUES.md`。
+| 平台 | 后端 | CI 检查 |
+| --- | --- | --- |
+| Windows x64 | MSVC，Win32/GDI，Unicode | Debug、Release × 静态、DLL；HiDPI 示例链接、公共 API、独立 SDK 消费端 |
+| Windows x86 | 同上，关闭两组 ATL 控件 | Release 静态与 DLL，同样验证安装包 |
+| Linux / macOS | SDL3 + SDL3_ttf，UTF-8 | 构建依赖和静态库，链接桌面示例，以 dummy 视频驱动创建窗口、加载皮肤，运行 XML 测试 |
+| Android arm64-v8a | NDK + SDL3 头文件 | 仅交叉编译并检查两份静态库，不代表 APK 链接或设备运行 |
+
+* Windows 静态库另跑 `duilib_test`；动态库用 `-k shared`。没有 ATL 时同时加 `--no_imageboxex=y --no_activex=y`。
+* [完整命令、SDK 与宿主接入](xmake说明.txt) · [构建排除清单](3rd/README.md) · [CI](.github/workflows/build.yml) · [已知问题](docs/KNOWN_ISSUES.md)。
+* 下方为上游原文。其旧安装路径、VS 工程和 SDL 编译说明不适用于本 fork 的 xmake 入口。
 
 ---
 

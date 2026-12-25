@@ -154,8 +154,8 @@
 ## 构建 / 工程
 
 ### 15. 无 CI [已修]
-- 修复：`.github/workflows/build.yml`（windows-latest，xmake，static/shared ×
-  release/debug 矩阵，产物上传）。
+- 修复：`.github/workflows/build.yml`（Win32 x64 / x86、桌面 SDL3、NDK arm64；
+  Windows 安装包在上传前由 `tests/sdk` 独立编译、链接并运行验证）。
 
 ### 16. xmake 构建脚本缺失 [已修]
 - 修复：根 `xmake.lua`（Windows 用 Win32/GDI，Linux、macOS、Android 用 SDL3；
