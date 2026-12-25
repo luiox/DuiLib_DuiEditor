@@ -64,6 +64,83 @@ namespace DuiLib
 		return UIFLAG_SETCURSOR | UIFLAG_TABSTOP;
 	}
 
+	void CEditUI::FocusEditor()
+	{
+		if (!m_pWindow) {
+			m_pWindow = new DuiLibEditWnd(this);
+			m_pWindow->Init();
+			Invalidate();
+			return;
+		}
+#ifdef DUILIB_WIN32
+		HWND hwnd = GetNativeEditWindow();
+		if (hwnd && ::GetFocus() != hwnd) ::SetFocus(hwnd);
+#endif
+	}
+
+#ifdef DUILIB_WIN32
+	HWND CEditUI::GetNativeEditWindow() const
+	{
+		if (!m_pWindow) return NULL;
+		HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
+		return ::IsWindow(hwnd) ? hwnd : NULL;
+	}
+
+	void CEditUI::SetFocus()
+	{
+		// Logical focus can outlive the native editor. Restore only this child,
+		// without emitting a second pair of manager focus notifications.
+		if (m_pManager && m_pManager->GetFocus() == this) {
+			if (IsVisible() && IsEnabled()) FocusEditor();
+			return;
+		}
+		CLabelUI::SetFocus();
+	}
+
+	void CEditUI::SetFont(int index)
+	{
+		CLabelUI::SetFont(index);
+		UpdateNativeWindowPosition();
+	}
+#endif
+
+	void CEditUI::SetMaxChar(UINT limit)
+	{
+		m_uMaxChar = limit;
+#ifdef DUILIB_WIN32
+		if (HWND hwnd = GetNativeEditWindow()) ::SendMessage(hwnd, EM_SETLIMITTEXT, limit, 0);
+#endif
+	}
+
+	void CEditUI::SetReadOnly(bool readOnly)
+	{
+		CLabelUI::SetReadOnly(readOnly);
+#ifdef DUILIB_WIN32
+		if (HWND hwnd = GetNativeEditWindow()) ::SendMessage(hwnd, EM_SETREADONLY, readOnly, 0);
+#endif
+	}
+
+	void CEditUI::SetNativeEditBkColor(CDuiColor color)
+	{
+		if (m_dwEditbkColor == color) return;
+		m_dwEditbkColor = color;
+#ifdef DUILIB_WIN32
+		if (HWND hwnd = GetNativeEditWindow()) {
+			static_cast<CEditWndWin32*>(m_pWindow)->UpdateBrush();
+			::InvalidateRect(hwnd, NULL, TRUE);
+		}
+#endif
+	}
+
+	void CEditUI::SetNativeEditTextColor(CDuiColor color)
+	{
+		if (m_dwEditTextColor == color) return;
+		m_dwEditTextColor = color;
+#ifdef DUILIB_WIN32
+		if (HWND hwnd = GetNativeEditWindow()) ::InvalidateRect(hwnd, NULL, TRUE);
+#endif
+	}
+
 	void CEditUI::DoEvent(TEventUI& event)
 	{
 		if( !IsMouseEnabled() && event.Type > UIEVENT__MOUSEBEGIN && event.Type < UIEVENT__MOUSEEND ) {
@@ -87,20 +164,20 @@ namespace DuiLib
 		{
 			if( m_pWindow != NULL ) return;
 		}
-		if( event.Type == UIEVENT_SETFOCUS && IsEnabled() ) 
-		{
-			if( m_pWindow ) {
 #ifdef DUILIB_WIN32
-				HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
-				if (::IsWindow(hwnd) && ::GetFocus() != hwnd) ::SetFocus(hwnd);
-#endif
+		// A printable WM_CHAR can already be queued for the host when the EDIT is restored.
+		// Never take focus away from a different child or forward dialog shortcuts.
+		if (event.Type == UIEVENT_CHAR && event.wParam >= 0x20 && event.wParam != 0x7F &&
+			IsEnabled() && IsVisible() && !IsReadOnly() && m_pManager && m_pManager->GetFocus() == this) {
+			HWND focus = ::GetFocus();
+			if (focus && (focus == m_pManager->GetPaintWindow() || focus == GetNativeEditWindow())) {
+				FocusEditor();
+				if (HWND hwnd = GetNativeEditWindow()) ::SendMessage(hwnd, WM_CHAR, event.wParam, event.lParam);
 				return;
 			}
-			m_pWindow = new DuiLibEditWnd(this);
-			ASSERT(m_pWindow);
-			m_pWindow->Init();
-			Invalidate();
 		}
+#endif
+		if (event.Type == UIEVENT_SETFOCUS && IsEnabled()) FocusEditor();
 		if( event.Type == UIEVENT_KILLFOCUS && IsEnabled() ) 
 		{
 			Invalidate();
@@ -109,19 +186,7 @@ namespace DuiLib
 		{
 			if( IsEnabled() ) {
 				GetManager()->ReleaseCapture();
-				if( IsFocused() && m_pWindow == NULL )
-				{
-					m_pWindow = new DuiLibEditWnd(this);
-					ASSERT(m_pWindow);
-					m_pWindow->Init();
-
-					if( m_rcItem.PtInRect(event.ptMouse) )
-					{
-						//int nSize = GetWindowTextLength(*m_pWindow);
-						//if( nSize == 0 ) nSize = 1;
-						//Edit_SetSel(*m_pWindow, 0, nSize);
-					}
-				}
+				if (IsFocused() && !m_pWindow) FocusEditor();
 				else if( m_pWindow != NULL )
 				{
 					if (!m_bAutoSelAll) {
@@ -186,10 +251,7 @@ namespace DuiLib
 	void CEditUI::SetSel(long nStartChar, long nEndChar)
 	{
 #ifdef DUILIB_WIN32
-		if (m_pWindow) {
-			HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
-			if (::IsWindow(hwnd)) ::SendMessage(hwnd, EM_SETSEL, nStartChar, nEndChar);
-		}
+		if (HWND hwnd = GetNativeEditWindow()) ::SendMessage(hwnd, EM_SETSEL, nStartChar, nEndChar);
 #endif
 	}
 
@@ -201,10 +263,8 @@ namespace DuiLib
 	void CEditUI::SetReplaceSel(LPCTSTR lpszReplace)
 	{
 #ifdef DUILIB_WIN32
-		if (m_pWindow && lpszReplace) {
-			HWND hwnd = static_cast<CEditWndWin32*>(m_pWindow)->GetHWND();
-			if (::IsWindow(hwnd)) ::SendMessage(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(lpszReplace));
-		}
+		HWND hwnd = GetNativeEditWindow();
+		if (hwnd && lpszReplace) ::SendMessage(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(lpszReplace));
 #endif
 	}
 	
@@ -241,17 +301,6 @@ namespace DuiLib
 			((DuiLibEditWnd *)m_pWindow)->SetWindowPos(rcPos.left, rcPos.top, rcPos.GetWidth(), rcPos.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);
 #endif
 		}
-	}
-
-	void CEditUI::SetVisible(bool bVisible)
-	{
-		CControlUI::SetVisible(bVisible);
-		if( !IsVisible() && m_pWindow != NULL ) m_pManager->SetFocus(NULL);
-	}
-
-	void CEditUI::SetInternVisible(bool bVisible)
-	{
-		CControlUI::SetInternVisible(bVisible);
 	}
 
 	CDuiSize CEditUI::EstimateSize(CDuiSize szAvailable)

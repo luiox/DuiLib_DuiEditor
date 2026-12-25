@@ -2,6 +2,7 @@
 #include "UIEditWndWin32.h"
 
 #ifdef DUILIB_WIN32
+#include <vector>
 namespace DuiLib
 {
 	CEditWndWin32::CEditWndWin32(CControlUI *pOwner) : CEditWnd(pOwner), m_solidColor(0), m_bDrawCaret(false), m_fontScale(-1), m_fontIndex(-2), m_hasClip(false), m_initializing(false)
@@ -87,8 +88,10 @@ namespace DuiLib
 		CPaintManagerUI* manager = m_pOwner->GetManager();
 		const int scale = manager->GetDPIObj()->GetScale();
 		const int fontIndex = m_pOwner->GetFont();
-		if (!m_font || m_fontScale != scale || m_fontIndex != fontIndex) {
-			CStdRefPtr<UIFont> next = MakeRefPtr<UIFont>(manager->CloneFont(fontIndex));
+		// A default font may be mutated in place and a custom ID may be replaced.
+		UIFont* source = manager->GetFont(fontIndex);
+		if (source && (!m_font || m_fontScale != scale || m_fontIndex != fontIndex || !m_font->HasSameStyle(*source))) {
+			CStdRefPtr<UIFont> next = MakeRefPtr<UIFont>(source->Clone(manager));
 			if (next && next->GetHFONT(manager)) {
 				// EDIT borrows the HFONT. Install the new one before releasing the old clone.
 				::SendMessage(m_hWnd, WM_SETFONT, (WPARAM)next->GetHFONT(manager), TRUE);
@@ -136,8 +139,35 @@ namespace DuiLib
 			::ClientToScreen(manager->GetPaintWindow(), &origin);
 			full.Offset(origin.x, origin.y);
 		}
+		RECT current;
+		if (::GetWindowRect(m_hWnd, &current)) {
+			if (!manager->IsLayered()) ::MapWindowPoints(NULL, manager->GetPaintWindow(), reinterpret_cast<POINT*>(&current), 2);
+			if (::EqualRect(&current, &full)) return;
+		}
 		::SetWindowPos(m_hWnd, NULL, full.left, full.top, full.GetWidth(), full.GetHeight(),
 			SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
+	void CEditWndWin32::UpdateBrush()
+	{
+		const CDuiColor color = GetNativeEditBkColor();
+		if (color == 0xFFFFFFFF) {
+			m_brush.Release();
+			m_bmpBrush.Release();
+			m_solidColor = 0;
+		} else if (color < 0xFF000000) {
+			m_solidColor = 0;
+			auto* manager = static_cast<CPaintManagerWin32UI*>(m_pOwner->GetManager());
+			CDuiRect rect = manager->GetNativeWindowRect(m_hWnd);
+			m_bmpBrush = MakeRefPtr<UIBitmap>(manager->CreateControlBackBitmap(m_pOwner, rect, color));
+			m_brush = MakeRefPtr<UIBrush>(UIGlobal::CreateBrush());
+			if (m_brush && m_bmpBrush) m_brush->CreateBitmapBrush(m_bmpBrush);
+		} else if (m_solidColor != color || !m_brush || !m_brush->GetHBrush()) {
+			m_solidColor = color;
+			m_bmpBrush.Release();
+			m_brush = MakeRefPtr<UIBrush>(UIGlobal::CreateBrush());
+			if (m_brush) m_brush->CreateSolidBrush(color);
+		}
 	}
 
 	void CEditWndWin32::SetEditText(LPCTSTR sText)
@@ -208,43 +238,22 @@ namespace DuiLib
 		}
 		else if( uMsg == OCM__BASE + WM_CTLCOLOREDIT  || uMsg == OCM__BASE + WM_CTLCOLORSTATIC )
 		{
-			//if (m_pOwner->GetManager()->IsLayered() && !m_pOwner->GetManager()->IsPainting()) {
-			//	m_pOwner->GetManager()->AddNativeWindow(m_pOwner, m_hWnd);
-			//}
-			CDuiColor clrColor = GetNativeEditBkColor();
-			if( clrColor == 0xFFFFFFFF )
-				return 0;
-			if (!m_brush || !m_brush->GetHBrush()) {
-				::SetBkMode((HDC)wParam, OPAQUE);
-				::SetBkColor((HDC)wParam, ::GetSysColor(COLOR_WINDOW));
-				return (LRESULT)::GetSysColorBrush(COLOR_WINDOW);
+			CDuiColor text = GetNativeEditTextColor();
+			const bool systemBackground = GetNativeEditBkColor() == 0xFFFFFFFF;
+			if (systemBackground && text == 0) return 0;
+			if (text == 0) text = m_pOwner->GetTextColor();
+			HDC dc = reinterpret_cast<HDC>(wParam);
+			::SetTextColor(dc, text.ToCOLORREF());
+			if (systemBackground || !m_brush || !m_brush->GetHBrush()) {
+				const int color = uMsg == OCM__BASE + WM_CTLCOLORSTATIC ? COLOR_3DFACE : COLOR_WINDOW;
+				::SetBkMode(dc, OPAQUE);
+				::SetBkColor(dc, ::GetSysColor(color));
+				return (LRESULT)::GetSysColorBrush(color);
 			}
-			::SetBkMode((HDC)wParam, TRANSPARENT);
-			CDuiColor dwTextColor = m_pOwner->GetTextColor();
-			::SetTextColor((HDC)wParam, RGB(GetBValue(dwTextColor),GetGValue(dwTextColor),GetRValue(dwTextColor)));
+			::SetBkMode(dc, TRANSPARENT);
 			return (LRESULT)m_brush->GetHBrush();
 		}
-		else if( uMsg == WM_SIZE)
-		{
-			//OutputDebugString(_T("InitNativeRender \r\n"));
-			CDuiColor clrColor = GetNativeEditBkColor();
-			if (clrColor == 0xFFFFFFFF) return 0; // Default EDIT background uses no custom brush.
-			if (clrColor < 0xFF000000)
-			{
-				m_solidColor = 0;
-				CPaintManagerWin32UI *pManager = (CPaintManagerWin32UI *)m_pOwner->GetManager();
-				CDuiRect rcWnd = pManager->GetNativeWindowRect(m_hWnd);
-				m_bmpBrush = MakeRefPtr<UIBitmap>(pManager->CreateControlBackBitmap(m_pOwner, rcWnd, clrColor));
-				m_brush = MakeRefPtr<UIBrush>(UIGlobal::CreateBrush());
-				if (m_brush && m_bmpBrush) m_brush->CreateBitmapBrush(m_bmpBrush);
-			}
-			else if (m_solidColor != clrColor || !m_brush || !m_brush->GetHBrush())
-			{
-				m_solidColor = clrColor;
-				m_brush = MakeRefPtr<UIBrush>(UIGlobal::CreateBrush());
-				if (m_brush) m_brush->CreateSolidBrush(clrColor);
-			}
-		}
+		else if (uMsg == WM_SIZE) UpdateBrush();
 		else if( uMsg == WM_PAINT) {
 			//if (m_pOwner->GetManager()->IsLayered()) {
 			//	m_pOwner->GetManager()->AddNativeWindow(m_pOwner, m_hWnd);
@@ -295,15 +304,15 @@ namespace DuiLib
 	LRESULT CEditWndWin32::OnEditChanged(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, uiBool& /*bHandled*/)
 	{
 		if( m_pOwner == NULL ) return 0;
-		// Copy text back
-		int cchLen = ::GetWindowTextLength(m_hWnd) + 1;
-		LPTSTR pstr = static_cast<LPTSTR>(_alloca(cchLen * sizeof(TCHAR)));
-		ASSERT(pstr);
-		if( pstr == NULL ) return 0;
-		::GetWindowText(m_hWnd, pstr, cchLen);
-		SetOwnerText(pstr);
+		// The host can allow long command lines; don't allocate user-sized text on the stack.
+		const int length = ::GetWindowTextLength(m_hWnd);
+		if (length == INT_MAX) return 0;
+		std::vector<TCHAR> text(static_cast<size_t>(length) + 1);
+		::GetWindowText(m_hWnd, text.data(), length + 1);
+		SetOwnerText(text.data());
+		if (m_pOwner->GetManager()->IsLayered()) m_pOwner->Invalidate();
+		// Notification handlers may close the editor synchronously.
 		m_pOwner->GetManager()->SendNotify(m_pOwner, DUI_MSGTYPE_TEXTCHANGED);
-		if( m_pOwner->GetManager()->IsLayered() ) m_pOwner->Invalidate();
 		return 0;
 	}
 }

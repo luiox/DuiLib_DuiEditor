@@ -14,6 +14,7 @@ namespace DuiLib
 		virtual void Init() override;
 		virtual CDuiRect CalPos() override;
 		void UpdatePosition();
+		void UpdateBrush();
 
 		virtual void SetEditText(LPCTSTR sText) override;
 

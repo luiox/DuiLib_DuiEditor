@@ -520,6 +520,204 @@ static void test_layout_noop_and_early_dpi()
     CHECK(pm.GetDPIObj()->GetScale() == 150);
 }
 
+
+#ifdef DUILIB_WIN32
+namespace {
+// A hidden host with only message reflection; it never becomes a visible UI.
+constexpr UINT kTestReflectBase = WM_USER + 0x1C00;
+LRESULT CALLBACK NativeEditTestHostProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_COMMAND && lp != 0)
+        return ::SendMessageW(reinterpret_cast<HWND>(lp), kTestReflectBase + message, wp, lp);
+    if ((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC) && lp != 0)
+        return ::SendMessageW(reinterpret_cast<HWND>(lp), kTestReflectBase + message, wp, lp);
+    return ::DefWindowProcW(hwnd, message, wp, lp);
+}
+
+void DrainNativeEditMessages()
+{
+    MSG message{};
+    while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.message != WM_QUIT) ::DispatchMessageW(&message);
+    }
+}
+
+bool GetNativeLogFont(HWND edit, LOGFONTW& info)
+{
+    const HFONT font = reinterpret_cast<HFONT>(::SendMessageW(edit, WM_GETFONT, 0, 0));
+    return font && ::GetObjectW(font, sizeof(info), &info) == sizeof(info);
+}
+
+void CheckNativeEditColors(HWND edit, COLORREF text, COLORREF background, UINT color_message)
+{
+    HDC dc = ::CreateCompatibleDC(nullptr);
+    CHECK(dc != nullptr);
+    if (!dc) return;
+    ::SetTextColor(dc, RGB(1, 2, 3));
+    const HBRUSH brush = reinterpret_cast<HBRUSH>(::SendMessageW(
+        edit, kTestReflectBase + color_message, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(edit)));
+    CHECK(brush != nullptr);
+    CHECK(::GetTextColor(dc) == text);
+    if (brush) {
+        LOGBRUSH info{};
+        CHECK(::GetObjectW(brush, sizeof(info), &info) == sizeof(info));
+        CHECK(info.lbStyle == BS_SOLID && info.lbColor == background);
+    }
+    ::DeleteDC(dc);
+}
+
+DWORD WINAPI NativeEditRegressionThread(void*)
+{
+    const wchar_t* class_name = L"DuiLibNativeEditRegressionHost";
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = NativeEditTestHostProc;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.lpszClassName = class_name;
+    const ATOM registered = ::RegisterClassW(&wc);
+    CHECK(registered != 0);
+    if (!registered) return 1;
+    HWND host = ::CreateWindowExW(0, class_name, L"", WS_OVERLAPPED,
+                                   0, 0, 480, 240, nullptr, nullptr, wc.hInstance, nullptr);
+    CHECK(host != nullptr);
+    if (!host) {
+        ::UnregisterClassW(class_name, wc.hInstance);
+        return 1;
+    }
+    CHECK(!::IsWindowVisible(host));
+    {
+        CPaintManagerWin32UI pm;
+        pm.Init(host);
+        pm.SetDefaultFont(_T("Arial"), 12, false, false, false);
+        {
+            // Stack controls are not attached to the manager's owned root.
+            // They are destroyed before the manager and its HWND, avoiding double deletion.
+            CEditUI a, b;
+            a.SetManager(&pm, nullptr, false);
+            b.SetManager(&pm, nullptr, false);
+            a.SetPos(CDuiRect(10, 10, 300, 45), false);
+            b.SetPos(CDuiRect(10, 55, 300, 90), false);
+            a.SetText(_T("initial"));
+            CHECK(a.GetNativeEditWindow() == nullptr);
+            a.SetFocus();
+            HWND first = a.GetNativeEditWindow();
+            CHECK(first != nullptr && ::IsWindow(first));
+            if (first && ::IsWindow(first)) {
+                CHECK(::GetParent(first) == host);
+                CHECK(pm.GetFocus() == &a);
+                // Hidden windows cannot acquire focus on every CI desktop. Exercise
+                // actual Win32 focus only if this thread can acquire it without showing UI.
+                const bool can_focus_hidden = ::GetFocus() == first;
+                if (can_focus_hidden) {
+                    ::SetFocus(host);
+                    CHECK(::GetFocus() == host);
+                    a.SetFocus();
+                    CHECK(::GetFocus() == first);
+                    DrainNativeEditMessages();
+                    CHECK(::GetFocus() == first);
+                    CHECK(a.GetNativeEditWindow() == first);
+                } else {
+                    wprintf(L"[ skip ] native focus assertions: hidden host cannot acquire focus\n");
+                    a.SetFocus();
+                    CHECK(pm.GetFocus() == &a);
+                }
+
+                if (can_focus_hidden) {
+                    ::SetFocus(host);
+                    DrainNativeEditMessages();
+                    CHECK(!a.GetNativeEditWindow());
+                    a.SetText(L"");
+                    TEventUI typed{};
+                    typed.Type = UIEVENT_CHAR;
+                    typed.wParam = L'q';
+                    typed.lParam = 1;
+                    a.DoEvent(typed);
+                    first = a.GetNativeEditWindow();
+                    CHECK(first && ::GetFocus() == first);
+                    CHECK(a.GetText() == L"q");
+                }
+                a.SetMaxChar(4096);
+                CHECK(::SendMessageW(first, EM_GETLIMITTEXT, 0, 0) == 4096);
+                std::wstring long_value(1024, L'x');
+                ::SendMessageW(first, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(long_value.c_str()));
+                CHECK(::GetWindowTextLengthW(first) == 1024);
+                CHECK(a.GetText().GetLength() == 1024);
+                a.SetMaxChar(300);
+                CHECK(::SendMessageW(first, EM_GETLIMITTEXT, 0, 0) == 300);
+                // Reducing the limit must not truncate an existing value.
+                CHECK(::GetWindowTextLengthW(first) == 1024);
+                ::SendMessageW(first, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+                ::SendMessageW(first, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(long_value.c_str()));
+                CHECK(::GetWindowTextLengthW(first) == 300);
+
+                a.SetReadOnly(true);
+                CHECK((::GetWindowLongPtrW(first, GWL_STYLE) & ES_READONLY) != 0);
+                ::SendMessageW(first, EM_SETSEL, 0, -1);
+                ::SendMessageW(first, WM_CHAR, L'z', 1);
+                CHECK(::GetWindowTextLengthW(first) == 300);
+                a.SetReadOnly(false);
+                CHECK((::GetWindowLongPtrW(first, GWL_STYLE) & ES_READONLY) == 0);
+
+                a.SetNativeEditTextColor(0xFF123456u);
+                a.SetNativeEditBkColor(0xFF789ABCu);
+                CheckNativeEditColors(first, RGB(0x12, 0x34, 0x56), RGB(0x78, 0x9A, 0xBC), WM_CTLCOLOREDIT);
+                a.SetNativeEditTextColor(0xFF2468ACu);
+                a.SetNativeEditBkColor(0xFF13579Bu);
+                CheckNativeEditColors(first, RGB(0x24, 0x68, 0xAC), RGB(0x13, 0x57, 0x9B), WM_CTLCOLOREDIT);
+                a.SetReadOnly(true);
+                CheckNativeEditColors(first, RGB(0x24, 0x68, 0xAC), RGB(0x13, 0x57, 0x9B), WM_CTLCOLORSTATIC);
+                a.SetReadOnly(false);
+                a.SetNativeEditBkColor(0xFFFFFFFFu);
+                CheckNativeEditColors(first, RGB(0x24, 0x68, 0xAC), ::GetSysColor(COLOR_WINDOW), WM_CTLCOLOREDIT);
+
+                LOGFONTW before{}, after{};
+                CHECK(GetNativeLogFont(first, before));
+                pm.SetDefaultFont(_T("Arial"), 22, false, false, false);
+                a.SetPos(CDuiRect(10, 10, 300, 45), false);
+                CHECK(GetNativeLogFont(first, after));
+                CHECK(before.lfHeight != after.lfHeight);
+                pm.AddFont(7, _T("Arial"), 13, false, false, false);
+                a.SetFont(7);
+                CHECK(GetNativeLogFont(first, before));
+                pm.AddFont(7, _T("Arial"), 24, false, false, false);
+                a.SetFont(7);
+                CHECK(GetNativeLogFont(first, after));
+                CHECK(before.lfHeight != after.lfHeight);
+
+                b.SetFocus();
+                HWND second = b.GetNativeEditWindow();
+                CHECK(second != nullptr && ::IsWindow(second));
+                CHECK(pm.GetFocus() == &b);
+                if (can_focus_hidden && second && ::IsWindow(second)) CHECK(::GetFocus() == second);
+                // A may still be alive until its deferred focus-loss message is processed.
+                a.SetVisible(false);
+                CHECK(pm.GetFocus() == &b);
+                if (can_focus_hidden && second && ::IsWindow(second)) CHECK(::GetFocus() == second);
+                DrainNativeEditMessages();
+                CHECK(pm.GetFocus() == &b);
+                if (can_focus_hidden && second && ::IsWindow(second)) CHECK(::GetFocus() == second);
+            }
+            pm.SetFocus(nullptr);
+        }
+        DrainNativeEditMessages();
+    }
+    ::DestroyWindow(host);
+    ::UnregisterClassW(class_name, wc.hInstance);
+    return 0;
+}
+} // namespace
+
+static void test_native_edit_regressions()
+{
+    // A private message queue prevents focus and message pumping from touching the
+    // test runner's window thread or requiring a foreground interactive desktop.
+    HANDLE thread = ::CreateThread(nullptr, 0, NativeEditRegressionThread, nullptr, 0, nullptr);
+    CHECK(thread != nullptr);
+    if (!thread) return;
+    CHECK(::WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+    ::CloseHandle(thread);
+}
+#endif
+
 int main()
 {
 	wprintf(L"== duilib_test (3rd extraction regression gate) ==\n");
@@ -542,6 +740,9 @@ int main()
 	RUN_TEST(test_slim_scroll_drag);
 	RUN_TEST(test_native_focus_handoff);
 	RUN_TEST(test_layout_noop_and_early_dpi);
+#ifdef DUILIB_WIN32
+	RUN_TEST(test_native_edit_regressions);
+#endif
 
 	wprintf(L"== %d passed, %d failed ==\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
