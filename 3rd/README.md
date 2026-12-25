@@ -5,18 +5,17 @@
 > 或与上游（xfcanyue/DuiLib_DuiEditor）对照合并。
 > 现阶段**不追求**换用 xmake-repo 标准包——魔改/接入方式先原样记录。
 
-## 核心库构建实际依赖（根 xmake.lua 已注册 target）
+## 核心库构建实际依赖（根 xmake.lua）
 
 | 目录 | 库 | 版本 | 接入方式 | target |
 | --- | --- | --- | --- | --- |
-| `pugixml/` | pugixml | 1.11 | **独立编译单元**：`pugixml.cpp` 由本 target 编译（`PUGIXML_WCHAR_MODE`），`StdAfx.h` 只 include 头 | static |
-| `nanosvg/` | nanosvg + raster | 上游 2013-14 快照 | header-only（IRender.cpp 单 TU 实现） | phony |
-| `stb/` | stb_image / stb_image_write | v2.28 / v1.16 | header-only（IRender.cpp 单 TU 实现） | phony |
+| `pugixml/` | pugixml | 1.11 | **独立编译单元**：`pugixml.cpp` 由本 target 编译（Windows 用 `PUGIXML_WCHAR_MODE`，SDL 用 UTF-8），`StdAfx.h` 只 include 头 | static |
+| `nanosvg/` | nanosvg + raster | 上游 2013-14 快照 | header-only（IRender.cpp 单 TU 实现） | DuiLib |
+| `stb/` | stb_image / stb_image_write | v2.28 / v1.16 | header-only（IRender.cpp 单 TU 实现） | DuiLib |
 
 pugixml 自 2026-09 起为独立 TU（`DuiLib/**.cpp` glob 不含它，实现不进
-DuiLib 库文件）；nanosvg/stb 仍为 `phony`（纯依赖登记）：包含走源码内
-文件相对路径，target 的作用是把依赖关系显式化，为将来转编译 TU / 换
-标准包留接线位。
+DuiLib 库文件）；独立构建保留 `pugixml` 库名，嵌入宿主时改用 `duilib_pugixml`，
+避免与宿主的 pugixml 冲突。nanosvg/stb 由 `IRender.cpp` 相对路径引用，不另建全局 target。
 
 ## 构建门控（2026-09，含文档更正登记）
 
@@ -82,11 +81,12 @@ nanosvg / stb 各源文件**均无 BOM**，实际差异为 **CRLF 行尾**
 
 | 排除项（`xmake.lua` remove_files） | 性质 | 理由 |
 | --- | --- | --- |
-| `DuiLib/**/*Sdl.cpp`、`DuiLib/**/*SDL.cpp` | 真排除（不编译） | SDL 后端源码：头文件在 `#ifdef DUILIB_SDL` 之外无条件包含 SDL 头，非 SDL 构建必须整组排除（SDL 构建走 CMake 的上游路径） |
+| `DuiLib/**/*Sdl.cpp`、`DuiLib/**/*SDL.cpp` | 真排除（不编译） | SDL 后端源码：头文件在 `#ifdef DUILIB_SDL` 之外无条件包含 SDL 头，非 SDL 构建必须整组排除 |
+| `DuiLib/**/*Win32.cpp`、`DuiLib/Render/*_gdi.cpp`、`*_gdiplus.cpp` | SDL 构建排除 | Linux/macOS/Android 使用 SDL 实现，不编译 Win32 与 GDI 后端；同时关闭下列两组 ATL 控件 |
 | `DuiLib/Utils/UIDataExchange.cpp` | 真排除（不编译） | 依赖旧式数据绑定组件与 ATL `CString`，核心渲染不需要；宿主按需自带 |
 | `DuiLib/Utils/unzip.cpp` | **仅防双编译**（代码实际在库里） | 事实更正（2026-09）：该文件被 `Core/UIFile.cpp` **文本 `#include`**，随 UIFile TU 一起编译进库——它是 repackaged zlib 子集、自包含，并无外部 zlib 依赖；remove_files 仅防止 glob 把它再编译一遍造成符号冲突。原注释"宿主按需自带 zlib"有误 |
-| `DuiLib/Control/UIImageBoxEx.cpp`（仅 `--no_imageboxex=y` 时） | 条件排除 | ATL 门控，见上方「构建门控」与 KNOWN_ISSUES #20 |
-| `DuiLib/Control/UIFlash.cpp`、`UIWebBrowser.cpp`（仅 `--no_activex=y` 时） | 条件排除 | 同上 |
+| `DuiLib/Control/UIImageBoxEx.cpp`（SDL 或 `--no_imageboxex=y`） | 条件排除 | ATL 门控，见上方「构建门控」与 KNOWN_ISSUES #20 |
+| `DuiLib/Control/UIFlash.cpp`、`UIWebBrowser.cpp`（SDL 或 `--no_activex=y`） | 条件排除 | 同上 |
 
 `3rd/` 目录与核心构建的关系分类（核心依赖 / 应用层自取 / 暂不迁移）
 见前文三张登记表，与此处排除清单互为补充：前者管"库在哪、谁用"，

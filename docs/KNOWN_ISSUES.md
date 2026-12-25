@@ -154,12 +154,12 @@
 ## 构建 / 工程
 
 ### 15. 无 CI [已修]
-- 修复：`.github/workflows/build.yml`（windows-latest，xmake，static/shared ×
-  release/debug 矩阵，产物上传）。
+- 修复：`.github/workflows/build.yml`（Win32 x64 / x86、桌面 SDL3、NDK arm64；
+  Windows 安装包在上传前由 `tests/sdk` 独立编译、链接并运行验证）。
 
 ### 16. xmake 构建脚本缺失 [已修]
-- 修复：根 `xmake.lua`（Win32/GDI 后端静态库；SDL 后端排除，走 CMake 的 Linux
-  路径不受影响）。排除项完整清单与维护规则以
+- 修复：根 `xmake.lua`（Windows 用 Win32/GDI，Linux、macOS、Android 用 SDL3；
+  上游 CMake 路径不受影响）。排除项完整清单与维护规则以
   `3rd/README.md`「构建排除清单（单一事实源）」为准（2026-09 起单一事实源收敛到登记表；含 unzip.cpp 经 UIFile.cpp 文本包含仍在库内的事实更正）。
 
 ### 17. 源码编码混乱 [已修（上游）]
@@ -167,7 +167,7 @@
   MSVC /utf-8 下告警。新提交请保持 UTF-8 BOM。
 
 ### 18. tests/ 仅有孤立头文件，无测试基建 [已修 2026-09]
-- 修复：`tests/test_main.cpp` + 根 `xmake.lua` `target("duilib_test")`
+- 修复：`tests/test_main.cpp` + `tests/xmake.lua` `target("duilib_test")`
   （binary，`set_default(false)` 不进默认构建）。零外部依赖轻量断言，
   覆盖：pugixml 独立 TU 解析/序列化（WCHAR_MODE ABI）、CDuiString、
   CDuiRect（ATL 门控触点）、控件工厂（含 ATL 门控注册集合行为面）、
@@ -175,7 +175,7 @@
   移植，孤立头文件已删除）、stb PNG 写/读内存回路。
 - 运行：`xmake run duilib_test`（或 `xmake test`）。仅 `--kind=static`
   （默认）下存在——nanosvg/stb 实现位于 IRender.cpp 单 TU 且不经 DLL
-  导出，shared 配置无法链接，属预期。
+  导出，shared 配置无法链接，属预期。静态和动态库均另跑 `duilib_smoke`，验证公开头与 XML 解析。
 - 过程发现：本仓 pugixml 库文件带 `pugi`→`ui_pugi` 命名空间重命名
   （此前登记漏记），已补登记至 `3rd/pugixml/LOCAL_CHANGES.md` 与
   `3rd/README.md` 上游合并策略表。

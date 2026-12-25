@@ -7,8 +7,7 @@
   **不再**定义 `PUGIXML_HEADER_ONLY`。
 - 宏一致性约束：
   - `_UNICODE` 构建下 pugi 头侧定义 `PUGIXML_WCHAR_MODE`（StdAfx.h 条件宏），
-    pugixml target 因此无条件以 `PUGIXML_WCHAR_MODE` 编译——本仓 xmake 的
-    DuiLib target 恒定 `UNICODE/_UNICODE`，两者天然一致。
+    Windows target 同步使用 `PUGIXML_WCHAR_MODE`，SDL 平台不定义该宏，使用 UTF-8。
   - 宿主若以非 UNICODE 方式自建 DuiLib 源码：`pugixml.cpp` 不要带该宏
     （与头侧保持 char 模式一致）。
   - 宿主若以 `DuiLib/**.cpp` glob 源码编译（如 mlaunch DuiLibLite），

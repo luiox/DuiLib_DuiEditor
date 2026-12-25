@@ -5,7 +5,7 @@
 - 接入方式：**header-only，单 TU 集中实现**。`Render/IRender.cpp` 中
   `#define STB_IMAGE_IMPLEMENTATION` / `STB_IMAGE_WRITE_IMPLEMENTATION`
   后包含本目录头文件。
-- xmake：`target("stb")`，kind=phony（依赖关系显式化）。
+- xmake：由 `DuiLib` 的 `IRender.cpp` 引入，不额外声明全局 target。
 - 路径历史：原位于 `DuiLib/Utils/`，2026-08 迁至本目录。
 
 ## 相对上游的已知改动

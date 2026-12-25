@@ -1,6 +1,6 @@
 ﻿// tests/test_main.cpp —— DuiLib fork 最小测试基建（KNOWN_ISSUES #18）
 //
-// 轻量断言，零外部依赖（不引 gtest/check）。随根 xmake.lua 的
+// 轻量断言，零外部依赖（不引 gtest/check）。随 tests/xmake.lua 的
 // target("duilib_test") 构建，set_default(false) 不影响默认构建；
 // 运行：xmake run duilib_test（或 xmake test）。
 //
@@ -17,8 +17,10 @@
 //   8.   DPI 缩放/回缩往返不变量（CDpiBase，scale>=100 恒等）；
 //   9.   XML <Font default> 不预缩放（KNOWN_ISSUES #22 回归门）。
 
-#define UILIB_STATIC
-#include "../DuiLib/UIlib.h"
+#ifndef UILIB_STATIC
+#error The static DuiLib target must export UILIB_STATIC
+#endif
+#include <UIlib.h>
 #include "../DuiLib/Utils/WindowGeometryWin32.h"
 
 using namespace DuiLib;
