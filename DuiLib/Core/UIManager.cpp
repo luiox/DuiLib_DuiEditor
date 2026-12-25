@@ -2863,6 +2863,14 @@ namespace DuiLib {
 		CControlUI* pControl = FindControl(pt);
 		if (pControl == NULL) return false;
 		if (pControl->GetManager() != this) return false;
+#ifdef DUILIB_WIN32
+		// Capture belongs to the window's physical button sequence, not to
+		// synthetic DoEvent calls. Double clicks already capture separately.
+		if (pControl->IsEnabled() && pControl->IsMouseEnabled() && pControl->GetInterface(DUI_CTR_SCROLLBAR)) {
+			SetCapture();
+			if (!IsCaptured()) return false;
+		}
+#endif
 		m_pEventClick = pControl;
 		pControl->SetFocus();
 

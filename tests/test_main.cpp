@@ -527,6 +527,11 @@ namespace {
 constexpr UINT kTestReflectBase = WM_USER + 0x1C00;
 LRESULT CALLBACK NativeEditTestHostProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
+    if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE) {
+        auto* manager = reinterpret_cast<CPaintManagerUI*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        LRESULT result = 0;
+        if (manager) manager->MessageHandler(message, wp, lp, result);
+    }
     if (message == WM_COMMAND && lp != 0)
         return ::SendMessageW(reinterpret_cast<HWND>(lp), kTestReflectBase + message, wp, lp);
     if ((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC) && lp != 0)
@@ -566,6 +571,54 @@ void CheckNativeEditColors(HWND edit, COLORREF text, COLORREF background, UINT c
     ::DeleteDC(dc);
 }
 
+void CheckScrollCapture(HWND host)
+{
+    struct Manager : CPaintManagerWin32UI {
+        void SetTestRoot(CControlUI* root) { m_pRoot = root; }
+    } pm;
+    pm.Init(host);
+    ::SetWindowLongPtrW(host, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&pm));
+    CScrollBarUI bar;
+    bar.SetManager(&pm, nullptr, false);
+    bar.SetSlimThumb(true);
+    bar.SetPos(CDuiRect(0, 0, 20, 400), false);
+    bar.SetScrollRange(400);
+    pm.SetTestRoot(&bar);
+    TEventUI down{};
+    down.Type = UIEVENT_BUTTONDOWN;
+    down.ptMouse = CDuiPoint(2, 10);
+    bar.DoEvent(down);
+    CHECK(::GetCapture() != host);
+    bar.CancelInteraction();
+    auto send = [&](UINT msg, int y) {
+        LRESULT result = 0;
+        pm.MessageHandler(msg, msg == WM_LBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(2, y), result);
+    };
+    for (bool alreadyCaptured : {false, true}) {
+        bar.SetScrollPos(0);
+        if (alreadyCaptured) ::SetCapture(host);
+        send(WM_LBUTTONDOWN, 10);
+        CHECK(::GetCapture() == host && pm.IsCaptured());
+        send(WM_MOUSEMOVE, 110);
+        CHECK(bar.GetScrollPos() == 200);
+        send(WM_MOUSELEAVE, 0);
+        CHECK(bar.GetScrollPos() == 200);
+        send(WM_LBUTTONUP, 210);
+        CHECK(!pm.IsCaptured() && ::GetCapture() != host && bar.GetScrollPos() == 400);
+        send(WM_LBUTTONDOWN, 220);
+        ::SendMessageW(host, WM_CANCELMODE, 0, 0);
+        send(WM_MOUSEMOVE, 50);
+        CHECK(!pm.IsCaptured() && ::GetCapture() != host && bar.GetScrollPos() == 400);
+        send(WM_LBUTTONDOWN, 220);
+        ::ReleaseCapture();
+        send(WM_MOUSEMOVE, 50);
+        CHECK(!pm.IsCaptured() && bar.GetScrollPos() == 400);
+    }
+    pm.SetFocus(nullptr);
+    pm.SetTestRoot(nullptr);
+    ::SetWindowLongPtrW(host, GWLP_USERDATA, 0);
+}
+
 DWORD WINAPI NativeEditRegressionThread(void*)
 {
     const wchar_t* class_name = L"DuiLibNativeEditRegressionHost";
@@ -584,6 +637,7 @@ DWORD WINAPI NativeEditRegressionThread(void*)
         return 1;
     }
     CHECK(!::IsWindowVisible(host));
+    CheckScrollCapture(host);
     {
         CPaintManagerWin32UI pm;
         pm.Init(host);

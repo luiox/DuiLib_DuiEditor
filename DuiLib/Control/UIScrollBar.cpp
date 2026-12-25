@@ -637,12 +637,6 @@ namespace DuiLib
 		{
 			if( !IsEnabled() ) return;
 
-#ifdef DUILIB_WIN32
-			if (m_pManager && m_pManager->GetPaintWindow()) {
-				m_pManager->SetCapture();
-				if (!m_pManager->IsCaptured()) return;
-			}
-#endif
 			m_nScrollRepeatDelay = 0;
 			if (m_pManager && !m_rcThumb.PtInRect(event.ptMouse))
 				m_pManager->SetTimer(this, DEFAULT_TIMERID, 50U);

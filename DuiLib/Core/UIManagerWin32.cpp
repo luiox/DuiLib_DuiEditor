@@ -233,7 +233,8 @@ namespace DuiLib {
 
 	void CPaintManagerWin32UI::SetCapture()
 	{
-		::SetCapture(m_hWndPaint);
+		// Re-capturing the same HWND can synchronously cancel an in-flight click.
+		if (m_hWndPaint && ::GetCapture() != m_hWndPaint) ::SetCapture(m_hWndPaint);
 		m_bMouseCapture = m_hWndPaint && ::GetCapture() == m_hWndPaint;
 	}
 
@@ -769,7 +770,9 @@ namespace DuiLib {
 	bool CPaintManagerWin32UI::OnMouseLeave(WPARAM wParam, LPARAM lParam, LRESULT& lRes)
 	{
 		if( m_hwndTooltip != NULL ) ::SendMessage(m_hwndTooltip, TTM_TRACKACTIVATE, uiFalse, (LPARAM) &m_ToolTip);
-		if( m_bMouseTracking ) {
+		// Captured drags receive real coordinates outside the client. A synthetic
+		// (-1,-1) move would jump the thumb to the beginning of the track.
+		if (m_bMouseTracking && !IsCaptured()) {
 			CDuiPoint pt;
 			CDuiRect rcWnd;
 			::GetCursorPos(&pt);
