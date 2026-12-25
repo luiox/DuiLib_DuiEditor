@@ -60,6 +60,7 @@ target("DuiLib")
     add_includedirs("DuiLib", {public = true})
     add_headerfiles("DuiLib/(**.h)", "DuiLib/(**.tlh)", "DuiLib/(**.hpp)")
     remove_headerfiles("DuiLib/StdAfx.h")
+    add_installfiles("LICENSE", "THIRD-PARTY-NOTICES.txt", "xmake说明.txt", {prefixdir = "share/duilib"})
     -- Source exclusions: 3rd/README.md. NanoSVG/STB live in IRender.cpp only.
     add_files("DuiLib/*.cpp", "DuiLib/Control/*.cpp", "DuiLib/Core/*.cpp",
               "DuiLib/Layout/*.cpp", "DuiLib/Render/*.cpp", "DuiLib/Utils/*.cpp")
