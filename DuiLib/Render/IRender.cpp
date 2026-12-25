@@ -253,9 +253,10 @@ namespace DuiLib {
 			obj.m_dwColor == m_dwColor;
 	}
 
-	//////////////////////////////////////////////////////////////////////////
-	//
-	//
+} // namespace DuiLib
+
+// Include the single-header implementations at global scope. Their standard
+// and SIMD headers must not introduce DuiLib::std or hide ::math functions.
 #ifdef WIN32
 #	ifndef strtoll
 #		define strtoll _strtoi64
@@ -272,6 +273,8 @@ namespace DuiLib {
 #include "../../3rd/nanosvg/nanosvg.h"
 #define NANOSVGRAST_IMPLEMENTATION
 #include "../../3rd/nanosvg/nanosvgrast.h"
+
+namespace DuiLib {
 	static LPBYTE svg_load_from_memory(const LPBYTE buffer, int &out_width, int &out_height, int hope_width, int hope_height, CDuiColor fillcolor, CPaintManagerUI* pManager)
 	{
 		LPBYTE pImage = NULL;
