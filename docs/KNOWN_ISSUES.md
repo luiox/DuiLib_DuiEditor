@@ -167,7 +167,7 @@
   MSVC /utf-8 下告警。新提交请保持 UTF-8 BOM。
 
 ### 18. tests/ 仅有孤立头文件，无测试基建 [已修 2026-09]
-- 修复：`tests/test_main.cpp` + 根 `xmake.lua` `target("duilib_test")`
+- 修复：`tests/test_main.cpp` + `tests/xmake.lua` `target("duilib_test")`
   （binary，`set_default(false)` 不进默认构建）。零外部依赖轻量断言，
   覆盖：pugixml 独立 TU 解析/序列化（WCHAR_MODE ABI）、CDuiString、
   CDuiRect（ATL 门控触点）、控件工厂（含 ATL 门控注册集合行为面）、
@@ -175,7 +175,7 @@
   移植，孤立头文件已删除）、stb PNG 写/读内存回路。
 - 运行：`xmake run duilib_test`（或 `xmake test`）。仅 `--kind=static`
   （默认）下存在——nanosvg/stb 实现位于 IRender.cpp 单 TU 且不经 DLL
-  导出，shared 配置无法链接，属预期。
+  导出，shared 配置无法链接，属预期。静态和动态库均另跑 `duilib_smoke`，验证公开头与 XML 解析。
 - 过程发现：本仓 pugixml 库文件带 `pugi`→`ui_pugi` 命名空间重命名
   （此前登记漏记），已补登记至 `3rd/pugixml/LOCAL_CHANGES.md` 与
   `3rd/README.md` 上游合并策略表。

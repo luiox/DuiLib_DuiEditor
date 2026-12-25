@@ -5,18 +5,17 @@
 > 或与上游（xfcanyue/DuiLib_DuiEditor）对照合并。
 > 现阶段**不追求**换用 xmake-repo 标准包——魔改/接入方式先原样记录。
 
-## 核心库构建实际依赖（根 xmake.lua 已注册 target）
+## 核心库构建实际依赖（根 xmake.lua）
 
 | 目录 | 库 | 版本 | 接入方式 | target |
 | --- | --- | --- | --- | --- |
 | `pugixml/` | pugixml | 1.11 | **独立编译单元**：`pugixml.cpp` 由本 target 编译（`PUGIXML_WCHAR_MODE`），`StdAfx.h` 只 include 头 | static |
-| `nanosvg/` | nanosvg + raster | 上游 2013-14 快照 | header-only（IRender.cpp 单 TU 实现） | phony |
-| `stb/` | stb_image / stb_image_write | v2.28 / v1.16 | header-only（IRender.cpp 单 TU 实现） | phony |
+| `nanosvg/` | nanosvg + raster | 上游 2013-14 快照 | header-only（IRender.cpp 单 TU 实现） | DuiLib |
+| `stb/` | stb_image / stb_image_write | v2.28 / v1.16 | header-only（IRender.cpp 单 TU 实现） | DuiLib |
 
 pugixml 自 2026-09 起为独立 TU（`DuiLib/**.cpp` glob 不含它，实现不进
-DuiLib 库文件）；nanosvg/stb 仍为 `phony`（纯依赖登记）：包含走源码内
-文件相对路径，target 的作用是把依赖关系显式化，为将来转编译 TU / 换
-标准包留接线位。
+DuiLib 库文件）；独立构建保留 `pugixml` 库名，嵌入宿主时改用 `duilib_pugixml`，
+避免与宿主的 pugixml 冲突。nanosvg/stb 由 `IRender.cpp` 相对路径引用，不另建全局 target。
 
 ## 构建门控（2026-09，含文档更正登记）
 
