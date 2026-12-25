@@ -670,7 +670,7 @@ namespace DuiLib {
 
 	void CControlUI::SetFixedWidth(int cx)
 	{
-		if( cx < 0 ) return; 
+		if (cx < 0 || m_cxyFixed.cx == cx) return;
 		m_cxyFixed.cx = cx;
 		NeedParentUpdate();
 	}
@@ -686,7 +686,7 @@ namespace DuiLib {
 
 	void CControlUI::SetFixedHeight(int cy)
 	{
-		if( cy < 0 ) return; 
+		if (cy < 0 || m_cxyFixed.cy == cy) return;
 		m_cxyFixed.cy = cy;
 		NeedParentUpdate();
 	}

@@ -69,20 +69,12 @@
 
 ## 输入 / 焦点
 
-### 5. 原生 EDIT 固色画刷每次 WM_SIZE 重建（浪费），黑块根因未定位 [待修]
-- 位置：`DuiLib/Control/UIEditWndWin32.cpp` `HandleMessage` WM_SIZE 分支
-- 澄清：曾把"EDIT 背景黑块"归因于固色路径每次 WM_SIZE 销毁/重建 solid brush
-  （"EDIT 缓存 CTLCOLOREDIT 旧句柄、下次绘制用到已删除句柄"），并曾以
-  "仅首次创建"修复。复查确认该机制不成立——WM_CTLCOLOREDIT 每次 erase 由宿主
-  **同步**询问、同步使用，原生 EDIT 不跨绘制缓存返回的句柄，不存在"用已删除
-  句柄"链路；且"仅首次创建"会让运行时 `SetNativeEditBkColor` 的换色永不生效。
-  已回退为上游行为，留此记录防止再次误诊。
-- 黑块候选根因（未隔离）：① 位图路径（`clrColor < 0xFF000000`）
-  `CreateControlBackBitmap` 快照了未渲染区域；② `0xFFFFFFFF` 哨兵值路径
-  （CTLCOLOREDIT 早退后 EDIT 用默认擦除）。mlaunch 实测时改为完全不设置
-  nativebkcolor 规避，暂无稳定复现场景。
-- 待办：固色路径"每次重建"属浪费可优化，但需先复现黑块、定位真实根因后一并
-  处理两条路径，避免按错误机制打补丁。
+### 5. 原生 EDIT 固色画刷、文字颜色及运行时换色 [已修 2026-12]
+- 固色画刷按颜色复用；`SetNativeEditBkColor` 主动更新，切回系统背景时释放旧画刷。
+  `nativetextcolor` 对系统、固色和只读 EDIT 生效，未指定时保留原有默认行为。
+- 修正 `CDuiColor::ToCOLORREF()` 的保留高字节；NanoSVG 的不透明填充单独补 alpha。
+- 隐藏 Win32 宿主测试核对实际画刷和 DC 前景色。历史半透明背景黑块仍无稳定复现，
+  本次不把它归因于固色刷，也未重写位图快照路径。
 
 ### 6. 原生 EDIT 内按键宿主收不到（ESC 等） [非库问题]
 - 位置：`UIEditWndWin32.cpp` WM_KEYDOWN 链（Win32 机制：子窗口键盘消息只到子窗口）
@@ -103,22 +95,19 @@
 - 对比：同文件的 `VK_RETURN → SendNotify(DUI_MSGTYPE_RETURN)` 与
   layerd 分支的 `VK_TAB → SetNextTabControl` 是**上游基线既有行为**，不动。
 
-### 7. 原生 EditWnd 失焦即异步自毁（PostMessage WM_CLOSE） [待修]
-- 位置：`UIEditWndWin32.cpp` `OnKillFocus`
-- 现象：切换输入框时旧 EDIT 异步残留，FindWindowEx 命中错误窗口、新控件
-  SETFOCUS 不触发重建。宿主需先同步 WM_CLOSE 销毁旧 EDIT 再聚焦新控件
-  （见宿主 edit_focus_helper）。
-- 建议方案：OnKillFocus 改同步 DestroyWindow 或提供宿主可调的同步销毁入口。
+### 7. 原生 EDIT 切换与延迟关闭 [已修 2026-12]
+- `CEditUI::GetNativeEditWindow()` 返回本控件当前的借用句柄，不再需要按类名猜窗口。
+  失焦后仍延迟关闭并复查焦点；隐藏旧控件只由基类清除它自己的焦点，不影响新控件。
+- `SetMaxChar`、`SetReadOnly` 同步到现有 EDIT。长文本回写改用堆缓冲。
+  `SetFont` 或布局刷新会检查字体实际样式，支持默认字体变化和相同 ID 替换。
 
-### 8. `CPaintManagerUI::SetFocus` 对已焦点控件早退，SETFOCUS 事件丢失 [待修]
-- 位置：`DuiLib/Core/UIManager.cpp:1040`
-- 现象：`pControl == m_pFocus` 直接 return；窗口重激活后程序化聚焦同一
-  EDIT 时 SETFOCUS 不发、原生 EDIT 不重建。宿主需"清焦点→设回"或模拟点击。
+### 8. 重新聚焦同一 EDIT [已修 2026-12]
+- 使用 `edit->SetFocus()` 可重建或重新聚焦原生 EDIT，无需先清空逻辑焦点、模拟点击。
+  `manager.SetFocus` 仍对重复请求早退，避免影响其他控件和宿主通知次数。
 
-### 9. `CEditUI::DoEvent` 无 UIEVENT_CHAR 分支 [待修]
-- 位置：`DuiLib/Control/UIEdit.cpp:59`
-- 现象：原生 EDIT 不存在时（未创建/已自毁），字符输入被整体丢弃。
-  宿主需把 WM_CHAR 转发给原生 EDIT 或走 BUTTONDOWN 模拟路径。
+### 9. 宿主收到的首个可打印字符可能丢失 [已修 2026-12]
+- `CEditUI` 在宿主或自身原生 EDIT 持有焦点时处理 `UIEVENT_CHAR`，不从其他窗口抢焦点，
+  不转发对话框控制字符。输入法组合仍应由宿主在开始组合前将焦点交给原生 EDIT。
 
 ### 10. `PreMessageHandler` 抢先处理 VK_TAB（消息循环层） [规避]
 - 位置：`DuiLib/Core/UIManager.cpp` `CPaintManagerUI::MessageLoop` / `PreMessageHandler`
@@ -257,24 +246,39 @@
   （144 DPI 下 `GetDefaultFontInfo()->iSize == 12`，修复前为 18）；
   肉眼验证用 Demos/HiDPITest。
 
-### 23. DPI 初始化/响应链路仅覆盖 CFrameWnd 一族 [待修]
-- 位置：`DuiLib/Core/UIManager.cpp:952`（`GetDPIObj` 懒创建，默认
-  scale=96/100）、`DuiLib/Utils/UIFrameWndWin32.cpp:22`（初始 DPI 仅此处接
-  主屏）、`DuiLib/Utils/UIFrameWnd.cpp:181`（WM_DPICHANGED 仅
-  `CUIFrameWndBase::HandleCustomMessage` 接）。
-- 现象（代码层已核实）：
-  ① 不经 `CUIFrameWndWin32::Create` 的窗口（WindowImplBase、宿主自管
-    CWindowWnd + CPaintManagerUI）永远停在 100%——不缩放、不响应跨屏；
-  ② `WM_DPICHANGED` 未使用 lParam 的系统建议矩形（自算新位置在混合 DPI
-    多屏下可能与系统预期不一致）；
-  ③ `HandleCustomMessage` 里 `SetDPI` 后再调 `ResetDPIAssets()`（SetDPI
-    内部已调，重复无害，但说明链路认识不清）；
-  ④ 进程级 DPI 感知（`CDpiWin32::SetDPIAwareness`）无库内自动调用，宿主
-    漏调则整进程被 DWM 虚拟化，库内一切 DPI 机制空转（位图被系统拉伸）。
-  ⑤ `CDpiBase::ScaleIntBack(ScaleInt(x))` 在 scale>=100 时恒等（MulDiv
-    对称四舍五入，已加回归门 test_dpi_scale_roundtrip），但 scale<100
-    （降档）不成立（MulDiv(2,100,75)=3）——若引入 SDA 降档需先补
-    DUIThink MMDPI 式 ScaleVerify 往返校验。
+### 23. DPI 初始化/响应链路仅覆盖 CFrameWnd 一族 [已修 2026-09]
+- 位置：`DuiLib/Core/UIManager.cpp`（SetDPI 重载 / MessageHandler / 静态开关）、
+  `DuiLib/Core/UIManagerWin32.cpp`（Init）、`DuiLib/Utils/UIFrameWndWin32.cpp`
+  （Create）、`DuiLib/Utils/UIFrameWnd.cpp`（去重）。
+- 原状（代码层已核实）：初始 DPI 仅 `CUIFrameWndWin32::Create` 接主屏；
+  `WM_DPICHANGED` 仅 `CUIFrameWndBase::HandleCustomMessage` 接，且未用 lParam
+  建议矩形、SetDPI 后重复 `ResetDPIAssets()`；不经 FrameWnd 一族的窗口
+  （WindowImplBase、宿主自管 CWindowWnd + CPaintManagerUI）永停 100%——
+  不缩放、不响应跨屏；进程级 DPI 感知无库内入口，宿主漏调则整进程被 DWM
+  虚拟化，库内一切 DPI 机制空转（位图被系统拉伸）。
+- 修复（链路下沉到 manager 层，宿主零改动即获益）：
+  ① `CPaintManagerUI::SetDPI(int, const CDuiRect* pSuggestedRect)` 重载——
+    WM_DPICHANGED 采用 lParam 系统建议矩形（屏幕坐标），混合 DPI 多屏下比
+    自算比例可靠；最大化窗口仍忽略建议矩形（与原逻辑一致）。
+    原 `SetDPI(int)` 签名/行为不变，内部委托。
+  ② `CPaintManagerUI::MessageHandler` 新增 `case WM_DPICHANGED`——manager 层
+    统一接住跨屏 DPI 变化；`CUIFrameWndBase::HandleCustomMessage` 的重复分支
+    移除（含冗余 ResetDPIAssets）。系统感知/无感知进程收不到该消息，行为不变。
+  ③ opt-in 初始 DPI：`CPaintManagerUI::SetInitDPIFromMonitor(true)`（静态，
+    默认 false 保持既有宿主行为）后，`CPaintManagerWin32UI::Init` 按窗口中心
+    所在显示器取 DPI，SetScale 并同步放大窗口物理尺寸（宿主按 96 基准给的
+    创建尺寸 × 新倍率），全程先于资源/控件解析与首次布局——首个布局即
+    目标倍率，无创建期二次重排；开启期间 `CUIFrameWndWin32::Create` 不再
+    以主屏 DPI 覆盖。
+  ④ `CPaintManagerUI::EnablePerMonitorDPIAwareness()`——进程级 Per-Monitor
+    感知一站式入口（幂等，须在任何窗口创建前调用；失败=清单/先行调用已定，
+    以其为准）。非 Win32 平台恒返回 false。
+  ⑤ 遗留：`CDpiBase::ScaleIntBack(ScaleInt(x))` 仅 scale>=100 恒等
+    （MulDiv 对称四舍五入，test_dpi_scale_roundtrip 已盖）；scale<100 降档
+    不成立——若引入 SDA 降档需先补 DUIThink MMDPI 式 ScaleVerify 往返校验。
+- 回归门：test_setinitdpi_flag（opt-in 默认关 / 旧值语义）。
+- 宿主接入两行示例见 `Demos/HiDPITest/main.cpp`（EnablePerMonitorDPIAwareness +
+  SetInitDPIFromMonitor）；肉眼验证（含 /nodpi 对照）仍用该 demo。
 - 建议方向（逐项最小 diff）：初始 DPI 与 WM_DPICHANGED 下沉到
   manager/窗口基类层（按窗口所在 monitor 取 DPI，多 manager 各自缩放）；
   WM_DPICHANGED 采用建议矩形；文档/入口明确宿主必须先 SetDPIAwareness。

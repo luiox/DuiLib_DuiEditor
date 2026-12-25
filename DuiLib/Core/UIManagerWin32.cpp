@@ -92,11 +92,6 @@ namespace DuiLib {
 		m_aPreMessages.Remove(m_aPreMessages.Find(this));
 
 
-		// DPI管理对象
-		if (m_pDPI != NULL) {
-			delete m_pDPI;
-			m_pDPI = NULL;
-		}
 
 		if(m_pRenderEngine)
 		{
@@ -109,13 +104,33 @@ namespace DuiLib {
 	{
 		ASSERT(::IsWindow(hWnd));
 		CPaintManagerUI::Init(hWnd, pstrName, pWindow);
-		if( m_hWndPaint != hWnd ) 
+		const bool newPaintWindow = m_hWndPaint != hWnd;
+		if( newPaintWindow )
 		{
 			m_hWndPaint = hWnd;
 			m_pWindow = pWindow;
 			m_hDcPaint = ::GetDC(hWnd);
 			m_aPreMessages.Add(this);
 			Render()->Init(this, m_hDcPaint);
+		}
+		// #23-④ opt-in:初始 DPI 按窗口所在显示器取值,并同步放大窗口物理尺寸。
+		// 时机关键——须在资源/控件解析与首次布局前生效,故挂在 Init 而非消息循环;
+		// 此刻字体/控件树尚未建立,只需 SetScale + 窗口尺寸放大,勿动 ResetDPIAssets。
+		if( newPaintWindow && m_bInitDPIFromMonitor && m_hWndPaint != NULL && (GetWindowStyle(m_hWndPaint) & WS_CHILD) == 0 ) {
+			RECT rcWnd = { 0 };
+			if( ::GetWindowRect(hWnd, &rcWnd) ) {
+				CDuiPoint ptCenter((rcWnd.left + rcWnd.right) / 2, (rcWnd.top + rcWnd.bottom) / 2);
+				int iDPI = GetDPIObj()->GetDPIOfMonitorNearestToPoint(ptCenter);
+				int iScaleNew = (iDPI > 0) ? (int)MulDiv(iDPI, 100, 96) : 0;
+				if( iScaleNew > 0 ) {
+					GetDPIObj()->SetScale(iDPI);
+					if (iScaleNew != 100) {
+						CDuiRect rc(rcWnd.left, rcWnd.top, rcWnd.left + MulDiv(rcWnd.right - rcWnd.left, iScaleNew, 100),
+							rcWnd.top + MulDiv(rcWnd.bottom - rcWnd.top, iScaleNew, 100));
+						::SetWindowPos(hWnd, NULL, rc.left, rc.top, rc.GetWidth(), rc.GetHeight(), SWP_NOZORDER | SWP_NOACTIVATE);
+					}
+				}
+			}
 		}
 	}
 
@@ -218,14 +233,15 @@ namespace DuiLib {
 
 	void CPaintManagerWin32UI::SetCapture()
 	{
-		::SetCapture(m_hWndPaint);
-		m_bMouseCapture = true;
+		// Re-capturing the same HWND can synchronously cancel an in-flight click.
+		if (m_hWndPaint && ::GetCapture() != m_hWndPaint) ::SetCapture(m_hWndPaint);
+		m_bMouseCapture = m_hWndPaint && ::GetCapture() == m_hWndPaint;
 	}
 
 	void CPaintManagerWin32UI::ReleaseCapture()
 	{
-		::ReleaseCapture();
 		m_bMouseCapture = false;
+		if (m_hWndPaint && ::GetCapture() == m_hWndPaint) ::ReleaseCapture();
 	}
 
 	bool CPaintManagerWin32UI::IsCaptured()
@@ -754,7 +770,9 @@ namespace DuiLib {
 	bool CPaintManagerWin32UI::OnMouseLeave(WPARAM wParam, LPARAM lParam, LRESULT& lRes)
 	{
 		if( m_hwndTooltip != NULL ) ::SendMessage(m_hwndTooltip, TTM_TRACKACTIVATE, uiFalse, (LPARAM) &m_ToolTip);
-		if( m_bMouseTracking ) {
+		// Captured drags receive real coordinates outside the client. A synthetic
+		// (-1,-1) move would jump the thumb to the beginning of the track.
+		if (m_bMouseTracking && !IsCaptured()) {
 			CDuiPoint pt;
 			CDuiRect rcWnd;
 			::GetCursorPos(&pt);
@@ -874,6 +892,7 @@ namespace DuiLib {
 		m_ptLastMousePos = pt;
 		if( m_pEventClick == NULL ) return false;
 		ReleaseCapture();
+		if (!m_pEventClick) return false; // capture loss cancelled the scroll bar
 		TEventUI event = { 0 };
 		event.Type = UIEVENT_CONTEXTMENU;
 		event.pSender = m_pEventClick;
